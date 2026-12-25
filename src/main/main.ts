@@ -2,6 +2,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, ipcMain, Menu, session, WebContentsView } from 'electron';
 import { TabMode } from '../shared/types';
+import { SearchEngine } from '../shared/url';
 import {
   assertTrustedIpc,
   enableGlobalSecurity,
@@ -17,6 +18,7 @@ const CHROME_HEIGHT = 86; // 34px tab strip + 52px navigation bar
 enableGlobalSecurity(app);
 
 const shellHtmlPath = path.join(app.getAppPath(), 'src/renderer/index.html');
+const homeHtmlPath = path.join(app.getAppPath(), 'src/renderer/home.html');
 const shellUrl = pathToFileURL(shellHtmlPath).href;
 const preloadPath = path.resolve(__dirname, '../preload/preload.js');
 
@@ -49,6 +51,10 @@ function layout(): void {
 
 function isTabMode(val: unknown): val is TabMode {
   return val === 'normal' || val === 'private';
+}
+
+function isSearchEngine(val: unknown): val is SearchEngine {
+  return val === 'duckduckgo' || val === 'google';
 }
 
 function registerIpc(): void {
@@ -93,9 +99,15 @@ function registerIpc(): void {
     tabManager?.reload();
   });
 
+  ipcMain.handle('nav:set-engine', (event, engine: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (!isSearchEngine(engine)) throw new Error('Expected valid search engine');
+    tabManager?.setSearchEngine(engine);
+  });
+
   ipcMain.handle('tabs:state', (event) => {
     assertTrustedIpc(event, shellUrl);
-    return tabManager?.getState() ?? { tabs: [], activeTabId: null };
+    return tabManager?.getState() ?? { tabs: [], activeTabId: null, searchEngine: 'duckduckgo' };
   });
 }
 
@@ -156,13 +168,19 @@ function installMenu(): void {
 }
 
 async function createBrowserWindow(): Promise<void> {
-  hardenSession(session.defaultSession, true);
+  const appName = app.getName();
+  hardenSession(session.defaultSession, true, appName);
 
-  installWebContentsGuards(app, shellUrl, (popupUrl, sourceWcId) => {
-    // Inherit tab mode so popups inside a Private Tab never leak into normal storage
-    const mode = tabManager?.findModeByWebContentsId(sourceWcId) ?? 'normal';
-    tabManager?.create(popupUrl, mode);
-  });
+  installWebContentsGuards(
+    app,
+    shellUrl,
+    (wcId) => tabManager?.findTabByWebContentsId(wcId).partition ?? 'persist:main',
+    (popupUrl, sourceWcId) => {
+      // Inherit tab mode so popups inside a Private Tab never leak into normal storage
+      const { mode } = tabManager?.findTabByWebContentsId(sourceWcId) ?? { mode: 'normal' as TabMode };
+      tabManager?.create(popupUrl, mode);
+    }
+  );
 
   mainWindow = new BaseWindow({
     width: 1280,
@@ -176,7 +194,7 @@ async function createBrowserWindow(): Promise<void> {
   mainWindow.contentView.addChildView(shellView);
   mainWindow.on('resize', layout);
 
-  tabManager = new TabManager(mainWindow, getContentRect, pushState);
+  tabManager = new TabManager(mainWindow, appName, homeHtmlPath, getContentRect, pushState);
   layout();
 
   await shellView.webContents.loadFile(shellHtmlPath);

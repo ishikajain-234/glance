@@ -1,13 +1,13 @@
+import { pathToFileURL } from 'node:url';
 import { BaseWindow, session, WebContentsView } from 'electron';
 import { BrowserState, TabInfo, TabMode } from '../shared/types';
-import { toUrl } from '../shared/url';
+import { SearchEngine, toUrl } from '../shared/url';
 import { hardenSession, webTabPreferences } from './security';
-
-const DEFAULT_HOME_URL = 'https://duckduckgo.com/';
 
 interface ManagedTab {
   id: string;
   mode: TabMode;
+  partition: string;
   view: WebContentsView;
 }
 
@@ -41,26 +41,32 @@ export class TabManager {
   private readonly tabs = new Map<string, ManagedTab>();
   private readonly order: string[] = [];
   private readonly hardenedPartitions = new Set<string>();
+  private readonly homeFileUrl: string;
   private activeTabId: string | null = null;
+  private searchEngine: SearchEngine = 'duckduckgo';
   private counter = 0;
 
   constructor(
     private readonly win: BaseWindow,
+    private readonly appName: string,
+    private readonly homeHtmlPath: string,
     private readonly getContentRect: () => Electron.Rectangle,
     private readonly onChanged: () => void
-  ) {}
+  ) {
+    this.homeFileUrl = pathToFileURL(homeHtmlPath).href;
+  }
 
   create(rawUrl?: string, mode: TabMode = 'normal'): string {
     const id = `tab-${++this.counter}`;
     const partition = partitionForTab(id, mode);
 
     if (!this.hardenedPartitions.has(partition)) {
-      hardenSession(session.fromPartition(partition), false);
+      hardenSession(session.fromPartition(partition), false, this.appName);
       this.hardenedPartitions.add(partition);
     }
 
     const view = new WebContentsView({ webPreferences: webTabPreferences(partition) });
-    const tab: ManagedTab = { id, mode, view };
+    const tab: ManagedTab = { id, mode, partition, view };
     this.tabs.set(id, tab);
     this.order.push(id);
 
@@ -72,8 +78,11 @@ export class TabManager {
     wc.on('did-stop-loading', this.onChanged);
 
     this.activate(id);
-    const targetUrl = rawUrl ? toUrl(rawUrl) : DEFAULT_HOME_URL;
-    void wc.loadURL(targetUrl);
+    if (rawUrl && rawUrl.trim().length > 0) {
+      void wc.loadURL(toUrl(rawUrl, this.searchEngine));
+    } else {
+      void wc.loadFile(this.homeHtmlPath, { query: { engine: this.searchEngine, mode } });
+    }
     return id;
   }
 
@@ -112,7 +121,7 @@ export class TabManager {
       this.activate(nextId);
     } else {
       this.activeTabId = null;
-      this.create(DEFAULT_HOME_URL, 'normal');
+      this.create(undefined, 'normal');
     }
   }
 
@@ -126,7 +135,7 @@ export class TabManager {
   navigate(rawInput: string): void {
     const active = this.activeTab();
     if (!active) return;
-    void active.view.webContents.loadURL(toUrl(rawInput));
+    void active.view.webContents.loadURL(toUrl(rawInput, this.searchEngine));
   }
 
   back(): void {
@@ -143,11 +152,24 @@ export class TabManager {
     this.activeTab()?.view.webContents.reload();
   }
 
-  findModeByWebContentsId(webContentsId: number): TabMode {
-    for (const tab of this.tabs.values()) {
-      if (tab.view.webContents.id === webContentsId) return tab.mode;
+  setSearchEngine(engine: SearchEngine): void {
+    this.searchEngine = engine;
+    const active = this.activeTab();
+    if (active && active.view.webContents.getURL().startsWith(this.homeFileUrl)) {
+      void active.view.webContents.loadFile(this.homeHtmlPath, {
+        query: { engine: this.searchEngine, mode: active.mode },
+      });
     }
-    return 'normal';
+    this.onChanged();
+  }
+
+  findTabByWebContentsId(webContentsId: number): { mode: TabMode; partition: string } {
+    for (const tab of this.tabs.values()) {
+      if (tab.view.webContents.id === webContentsId) {
+        return { mode: tab.mode, partition: tab.partition };
+      }
+    }
+    return { mode: 'normal', partition: 'persist:main' };
   }
 
   getActiveTabId(): string | null {
@@ -160,17 +182,23 @@ export class TabManager {
       const tab = this.tabs.get(id);
       if (!tab) continue;
       const wc = tab.view.webContents;
+      const rawUrl = wc.getURL();
+      const isHome = rawUrl.startsWith(this.homeFileUrl);
       tabs.push({
         id: tab.id,
-        title: wc.getTitle() || (tab.mode === 'private' ? 'Private Tab' : 'New Tab'),
-        url: wc.getURL() || DEFAULT_HOME_URL,
+        title: isHome
+          ? tab.mode === 'private'
+            ? 'Private Tab'
+            : 'New Tab'
+          : wc.getTitle() || 'Loading…',
+        url: isHome ? '' : rawUrl,
         mode: tab.mode,
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
         isLoading: wc.isLoading(),
       });
     }
-    return { tabs, activeTabId: this.activeTabId };
+    return { tabs, activeTabId: this.activeTabId, searchEngine: this.searchEngine };
   }
 
   private activeTab(): ManagedTab | undefined {

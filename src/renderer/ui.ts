@@ -1,4 +1,5 @@
 type TabMode = 'normal' | 'private' | 'agent';
+type SearchEngine = 'duckduckgo' | 'google';
 
 interface TabInfo {
   id: string;
@@ -13,6 +14,7 @@ interface TabInfo {
 interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
+  searchEngine: SearchEngine;
 }
 
 interface GlanceBridge {
@@ -23,6 +25,7 @@ interface GlanceBridge {
   back(): Promise<void>;
   forward(): Promise<void>;
   reload(): Promise<void>;
+  setSearchEngine(engine: SearchEngine): Promise<void>;
   getState(): Promise<BrowserState>;
   onStateChange(listener: (state: BrowserState) => void): () => void;
   onFocusAddressBar(listener: () => void): () => void;
@@ -42,6 +45,7 @@ const fwdBtn = document.getElementById('fwd-btn') as HTMLButtonElement;
 const reloadBtn = document.getElementById('reload-btn') as HTMLButtonElement;
 const urlForm = document.getElementById('url-form') as HTMLFormElement;
 const urlInput = document.getElementById('url-input') as HTMLInputElement;
+const engineSelect = document.getElementById('engine-select') as HTMLSelectElement;
 const statusBadge = document.getElementById('status-badge') as HTMLSpanElement;
 
 function focusUrlBar(): void {
@@ -85,6 +89,7 @@ function render(state: BrowserState): void {
   backBtn.disabled = !active?.canGoBack;
   fwdBtn.disabled = !active?.canGoForward;
   reloadBtn.textContent = active?.isLoading ? '…' : '⟳';
+  engineSelect.value = state.searchEngine;
 
   if (active && document.activeElement !== urlInput) {
     urlInput.value = active.url;
@@ -103,6 +108,11 @@ urlForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void window.glance.navigate(urlInput.value);
   urlInput.blur();
+});
+
+engineSelect.addEventListener('change', () => {
+  const engine = engineSelect.value === 'google' ? 'google' : 'duckduckgo';
+  void window.glance.setSearchEngine(engine);
 });
 
 backBtn.addEventListener('click', () => void window.glance.back());

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { BrowserState, TabMode } from '../shared/types';
+import type { SearchEngine } from '../shared/url';
 
 /**
  * Exposes a minimal, strictly typed API to the UI shell via contextBridge.
@@ -14,6 +15,8 @@ contextBridge.exposeInMainWorld('glance', {
   back: (): Promise<void> => ipcRenderer.invoke('nav:back'),
   forward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),
   reload: (): Promise<void> => ipcRenderer.invoke('nav:reload'),
+  setSearchEngine: (engine: SearchEngine): Promise<void> =>
+    ipcRenderer.invoke('nav:set-engine', engine),
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('tabs:state'),
   onStateChange: (listener: (state: BrowserState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => listener(state);

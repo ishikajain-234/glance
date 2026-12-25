@@ -3,7 +3,12 @@
  * Keeping these pure (no Electron imports) lets us test them directly with node:test.
  */
 
-const SEARCH_ENGINE = 'https://duckduckgo.com/?q=';
+export type SearchEngine = 'duckduckgo' | 'google';
+
+const SEARCH_BASES: Record<SearchEngine, string> = {
+  duckduckgo: 'https://duckduckgo.com/?q=',
+  google: 'https://www.google.com/search?q=',
+};
 
 /**
  * Checks whether a URL uses an allowed web protocol (`http:` or `https:`).
@@ -21,15 +26,17 @@ export function isSafeWebUrl(rawUrl: string): boolean {
 /**
  * Converts address-bar input into a safe URL:
  * - Explicit `http://` or `https://` URLs pass through if valid.
- * - Bare domains like `wikipedia.org` or `localhost:3000` get `https://` (or `http://` for localhost).
- * - Everything else becomes a DuckDuckGo privacy search query.
+ * - `localhost` (with optional port/path) gets `http://`.
+ * - Bare domains like `wikipedia.org` get `https://`.
+ * - Everything else becomes a search query on the chosen engine.
  */
-export function toUrl(input: string): string {
+export function toUrl(input: string, engine: SearchEngine = 'duckduckgo'): string {
+  const searchBase = SEARCH_BASES[engine];
   const trimmed = input.trim();
-  if (!trimmed) return 'https://duckduckgo.com/';
+  if (!trimmed) return engine === 'google' ? 'https://www.google.com/' : 'https://duckduckgo.com/';
 
   if (/^https?:\/\//i.test(trimmed)) {
-    return isSafeWebUrl(trimmed) ? trimmed : `${SEARCH_ENGINE}${encodeURIComponent(trimmed)}`;
+    return isSafeWebUrl(trimmed) ? trimmed : `${searchBase}${encodeURIComponent(trimmed)}`;
   }
 
   // Allow localhost(:port)(/path) before checking scheme:, because "localhost:3000" matches "scheme:"
@@ -40,7 +47,7 @@ export function toUrl(input: string): string {
 
   // Reject any non-http scheme like file:// or javascript: by searching instead of executing
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    return `${SEARCH_ENGINE}${encodeURIComponent(trimmed)}`;
+    return `${searchBase}${encodeURIComponent(trimmed)}`;
   }
 
   // Match domain.tld(:port)(/path) without spaces
@@ -49,5 +56,5 @@ export function toUrl(input: string): string {
     if (isSafeWebUrl(candidate)) return candidate;
   }
 
-  return `${SEARCH_ENGINE}${encodeURIComponent(trimmed)}`;
+  return `${searchBase}${encodeURIComponent(trimmed)}`;
 }

@@ -67,3 +67,9 @@ This document grows after every milestone so you understand **every file and lin
 ### 4. Keyboard shortcuts (`installMenu` in `src/main/main.ts`)
 - Because focus can sit inside the web page (`WebContentsView`) instead of the top toolbar, global shortcuts like `Cmd+T`, `Cmd+Shift+N`, `Cmd+W`, `Cmd+L`, and `Cmd+R` live in the Electron `Menu` accelerators so they work regardless of which view has keyboard focus.
 
+### 5. Real-world login & startup-speed fixes (`cleanUserAgent`, OAuth popups, `home.html`)
+- **Why Google/YouTube login failed at first:** Electron's default User-Agent contains `Electron/45.8.2` (and `glance/0.1.0`). Google Accounts (`accounts.google.com`) blocks login requests advertising `Electron/`. `cleanUserAgent()` strips both tokens so sessions present a clean Chromium User-Agent.
+- **Why OAuth popups need `action: 'allow'`:** "Sign in with Google" popups often open `about:blank` or a sized window and talk back to the tab via `window.opener`. Denying them breaks login. Instead, `setWindowOpenHandler` allows sized popups and `about:blank` **only** with `overrideBrowserWindowOptions: { webPreferences: webTabPreferences(partition) }` — preserving the sandbox, `nodeIntegration: false`, and no preload.
+- **Why new tabs load local `home.html`:** Fetching an external search site on every new tab adds 1–2 seconds of network latency. Loading a local CSP-protected `home.html` (with zero preload and zero Node access) makes startup and `Cmd+T` instant, and you can toggle between DuckDuckGo and Google in the toolbar.
+
+

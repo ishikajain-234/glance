@@ -26,9 +26,13 @@
           type="text"
           autocomplete="off"
           spellcheck="false"
-          placeholder="Search DuckDuckGo or enter a URL"
+          placeholder="Search or enter a URL"
         />
       </form>
+      <select id="engine-select" class="engine-select" title="Search engine">
+        <option value="duckduckgo">DDG</option>
+        <option value="google">Google</option>
+      </select>
       <span id="status-badge" class="badge">🛡 Sandboxed</span>
     </header>
     <script type="module" src="../../dist/renderer/ui.js"></script>

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+    />
+    <title>New Tab — Glance</title>
+    <link rel="stylesheet" href="./home.css" />
+  </head>
+  <body>
+    <main class="home">
+      <div class="brand">
+        <span class="logo">◎</span>
+        <h1>Glance</h1>
+        <p id="mode-note" class="subtitle">Private, sandboxed browsing — AI ready</p>
+      </div>
+      <form id="home-search-form" class="search-box">
+        <input
+          id="home-search-input"
+          type="text"
+          autofocus
+          autocomplete="off"
+          placeholder="Search the web or enter a URL…"
+        />
+        <button type="submit">Go</button>
+      </form>
+      <div class="hints">
+        <span><kbd>⌘T</kbd> New tab</span>
+        <span><kbd>⌘⇧N</kbd> Private tab</span>
+        <span><kbd>⌘L</kbd> Address bar</span>
+      </div>
+    </main>
+    <script type="module" src="../../dist/renderer/home.js"></script>
+  </body>
+</html>

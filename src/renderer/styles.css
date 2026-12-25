@@ -162,6 +162,17 @@ body {
   border-color: #5b8cff;
 }
 
+.engine-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #2c313c;
+  background: #1c1f26;
+  color: #e6e9ef;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 .badge {
   font-size: 12px;
   padding: 4px 10px;
