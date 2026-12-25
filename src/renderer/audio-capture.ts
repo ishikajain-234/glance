@@ -46,6 +46,7 @@ export class TabCaptionSession {
     }
 
     this.ctx = new AudioContext();
+    await this.ctx.resume();
     const source = this.ctx.createMediaStreamSource(this.stream);
     this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
     const silent = this.ctx.createGain();
@@ -128,6 +129,7 @@ export class MicVoiceRecorder {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       this.ctx = new AudioContext();
+      await this.ctx.resume();
       const source = this.ctx.createMediaStreamSource(this.stream);
       this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
       const silent = this.ctx.createGain();

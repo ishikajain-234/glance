@@ -513,7 +513,14 @@ gotoKeyBtn.addEventListener('click', () => selectPane('key'));
 sidebarToggleBtn.addEventListener('click', toggleSidebar);
 newTabBtn.addEventListener('click', () => void window.glance.createTab('normal'));
 newPrivateBtn.addEventListener('click', () => void window.glance.createTab('private'));
-bookmarkBtn.addEventListener('click', () => void window.glance.toggleBookmark());
+bookmarkBtn.addEventListener('click', () => {
+  const active = latestState?.tabs.find((t) => t.id === latestState?.activeTabId);
+  if (!active?.url) {
+    titlebarUrlHint.textContent = 'Open a website first to bookmark it';
+    return;
+  }
+  void window.glance.toggleBookmark();
+});
 clearHistoryBtn.addEventListener('click', () => void window.glance.clearHistory());
 siteShieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 aiToggleBtn.addEventListener('click', togglePanel);

@@ -86,7 +86,7 @@ body {
 
 /* Arc-inspired vertical sidebar */
 .left-sidebar {
-  width: 244px;
+  width: 256px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;

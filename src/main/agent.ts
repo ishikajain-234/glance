@@ -128,7 +128,6 @@ const AGENT_TOOLS: ToolDeclaration[] = [
     type: 'function',
     name: 'back',
     description: 'Go back to the previous page.',
-    parameters: { type: 'object', properties: {} },
   },
   {
     type: 'function',

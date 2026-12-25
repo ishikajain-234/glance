@@ -23,7 +23,7 @@ import { TabManager } from './tabs';
 import { routeVoiceTranscript } from './voice';
 
 const TITLEBAR_HEIGHT = 42; // macOS traffic lights + Glance title/controls
-const SIDEBAR_WIDTH = 244;  // Arc-style collapsible left tab & URL sidebar
+const SIDEBAR_WIDTH = 256;  // Arc-style collapsible left tab & URL sidebar
 const STATUS_HEIGHT = 28;   // bottom status bar
 const CAPTION_HEIGHT = 54;  // live captions strip when enabled
 const PANEL_WIDTH = 360;    // collapsible right AI side panel

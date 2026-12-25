@@ -325,7 +325,7 @@ export class TabManager {
     for (const id of this.order) {
       const tab = this.tabs.get(id);
       if (!tab) continue;
-      const wc = tab.view?.webContents;
+      const wc = tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null;
       list.push({
         id: tab.id,
         isActive: tab.id === this.activeTabId,
@@ -415,6 +415,11 @@ export class TabManager {
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 
+    wc.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) {
+        tab.blockedCount = 0;
+      }
+    });
     wc.on('did-start-loading', () => {
       tab.loadStartedAt = Date.now();
       this.onChanged();
@@ -430,11 +435,13 @@ export class TabManager {
       }
       this.onChanged();
     });
-    wc.on('did-navigate', () => {
-      tab.blockedCount = 0;
+    wc.on('did-navigate', this.onChanged);
+    wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame && tab.mode === 'normal' && isSafeWebUrl(url) && this.onVisit) {
+        this.onVisit(url, wc.getTitle() || url);
+      }
       this.onChanged();
     });
-    wc.on('did-navigate-in-page', this.onChanged);
     wc.on('page-title-updated', this.onChanged);
     return view;
   }

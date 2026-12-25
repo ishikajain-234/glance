@@ -33,7 +33,7 @@ export interface ToolDeclaration {
   type: 'function';
   name: string;
   description: string;
-  parameters: Record<string, unknown>;
+  parameters?: Record<string, unknown>;
 }
 
 export interface AiTurnResult {
@@ -206,11 +206,13 @@ async function callGenerateContentForModel(params: {
   if (params.tools && params.tools.length > 0) {
     body.tools = [
       {
-        functionDeclarations: params.tools.map((t) => ({
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters,
-        })),
+        functionDeclarations: params.tools.map((t) => {
+          const props = (t.parameters as { properties?: Record<string, unknown> } | undefined)?.properties;
+          const hasProps = props && Object.keys(props).length > 0;
+          return hasProps
+            ? { name: t.name, description: t.description, parameters: t.parameters }
+            : { name: t.name, description: t.description };
+        }),
       },
     ];
   }

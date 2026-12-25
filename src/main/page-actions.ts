@@ -30,16 +30,25 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitForSettle(wc: WebContents, maxMs = 3000): Promise<void> {
+  await sleep(250);
+  const steps = Math.ceil(maxMs / 200);
+  for (let i = 0; i < steps && !wc.isDestroyed() && wc.isLoading(); i++) {
+    await sleep(200);
+  }
+}
+
 export async function clickRef(wc: WebContents, ref: number): Promise<string> {
   const pos = await locateRef(wc, ref);
   if (!pos.found) {
     return `Element [${ref}] not found; page may have re-rendered.`;
   }
 
+  wc.focus();
   wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
   wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
   wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
-  await sleep(700);
+  await waitForSettle(wc);
   return `Clicked [${ref}]`;
 }
 
@@ -54,19 +63,23 @@ export async function typeIntoRef(
     return `Element [${ref}] not found; page may have re-rendered.`;
   }
 
-  // Click to focus, select existing value, then insert text cleanly via Chromium IME/input
+  // Focus the WebContentsView before clicking/typing so input doesn't stay trapped in the side panel
+  wc.focus();
+  wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
   wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
   wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
-  await sleep(80);
+  await sleep(100);
   wc.selectAll();
   await wc.insertText(text);
 
   if (submit) {
+    // Chromium requires keyDown + char('\r') + keyUp to reliably trigger HTML form submission
     wc.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    wc.sendInputEvent({ type: 'char', keyCode: '\r' });
     wc.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
-    await sleep(900);
+    await waitForSettle(wc);
   } else {
-    await sleep(200);
+    await sleep(180);
   }
 
   return `Typed "${text.slice(0, 40)}" into [${ref}]${submit ? ' + Enter' : ''}`;
@@ -97,7 +110,7 @@ export async function selectOptionRef(
 export async function scrollPage(wc: WebContents, direction: 'up' | 'down'): Promise<string> {
   const deltaY = direction === 'down' ? 520 : -520;
   await wc.executeJavaScript(`window.scrollBy(0, ${deltaY})`);
-  await sleep(250);
+  await sleep(200);
   return `Scrolled ${direction}`;
 }
 
@@ -108,17 +121,16 @@ export async function openSafeUrl(wc: WebContents, url: string): Promise<string>
   try {
     await wc.loadURL(url);
   } catch (err) {
-    // ERR_ABORTED (-3) happens normally when a site redirects immediately (e.g. Gmail -> Google Sign-In)
     const code = (err as { errno?: number })?.errno;
     if (code !== -3) throw err;
   }
-  await sleep(400);
+  await waitForSettle(wc);
   return `Opened ${url}`;
 }
 
 export async function goBack(wc: WebContents): Promise<string> {
   if (!wc.navigationHistory.canGoBack()) return 'No previous page in history';
   wc.navigationHistory.goBack();
-  await sleep(600);
+  await waitForSettle(wc);
   return 'Navigated back';
 }
