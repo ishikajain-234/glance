@@ -2,12 +2,14 @@ import { MicVoiceRecorder, TabCaptionSession } from './audio-capture.js';
 
 type TabMode = 'normal' | 'private' | 'agent';
 type SearchEngine = 'brave' | 'duckduckgo' | 'google';
+type WorkspaceName = 'Work' | 'Study' | 'Personal';
 
 interface TabInfo {
   id: string;
   title: string;
   url: string;
   mode: TabMode;
+  workspace: WorkspaceName;
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
@@ -41,9 +43,10 @@ interface ResearchAnswer {
   sources: Array<{ index: number; tabId: string; title: string }>;
 }
 
-interface AgentState {
+interface AgentRunState {
+  id: string;
   status: string;
-  tabId: string | null;
+  tabId: string;
   goal: string;
   step: number;
   maxSteps: number;
@@ -55,15 +58,35 @@ interface AgentState {
   finalAnswer: string | null;
 }
 
+interface BookmarkEntry {
+  url: string;
+  title: string;
+  addedAt: number;
+}
+
+interface HistoryEntry {
+  url: string;
+  title: string;
+  visitedAt: number;
+}
+
 interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
+  activeWorkspace: WorkspaceName | 'All';
   searchEngine: SearchEngine;
   shieldEnabled: boolean;
+  activeSiteAllowed: boolean;
   totalBlocked: number;
   hasApiKey: boolean;
+  bookmarks: BookmarkEntry[];
+  history: HistoryEntry[];
+  mcpPort: number | null;
   resources: ResourceSummary;
-  agent: AgentState;
+  agents: {
+    runs: AgentRunState[];
+    selectedRunId: string | null;
+  };
 }
 
 interface TranscribeResult {
@@ -89,6 +112,10 @@ interface GlanceBridge {
   reload(): Promise<void>;
   setSearchEngine(engine: SearchEngine): Promise<void>;
   toggleShield(): Promise<void>;
+  toggleSiteShield(): Promise<void>;
+  setWorkspace(workspace: WorkspaceName | 'All'): Promise<void>;
+  toggleBookmark(): Promise<void>;
+  clearHistory(): Promise<void>;
   setSleepMinutes(minutes: number): Promise<void>;
   setSidebarOpen(open: boolean): Promise<void>;
   setPanelOpen(open: boolean): Promise<void>;
@@ -100,11 +127,12 @@ interface GlanceBridge {
   transcribeAudio(wavBase64: string): Promise<TranscribeResult>;
   summarizeTranscript(transcript: string): Promise<ResearchAnswer>;
   runVoiceCommand(wavBase64: string): Promise<VoiceCommandResult>;
-  agentStart(goal: string, startUrl?: string): Promise<void>;
-  agentPause(): Promise<void>;
-  agentResume(): Promise<void>;
-  agentStop(): Promise<void>;
-  agentApprove(allowed: boolean): Promise<void>;
+  agentStart(goal: string, startUrl?: string): Promise<string>;
+  agentSelect(runId: string): Promise<void>;
+  agentPause(runId?: string): Promise<void>;
+  agentResume(runId?: string): Promise<void>;
+  agentStop(runId?: string): Promise<void>;
+  agentApprove(allowed: boolean, runId?: string): Promise<void>;
   getState(): Promise<BrowserState>;
   onStateChange(listener: (state: BrowserState) => void): () => void;
   onFocusAddressBar(listener: () => void): () => void;
@@ -124,6 +152,10 @@ const sidebarToggleBtn = $<HTMLButtonElement>('sidebar-toggle-btn');
 const leftSidebar = $<HTMLElement>('left-sidebar');
 const titlebarUrlHint = $<HTMLDivElement>('titlebar-url-hint');
 const tabList = $<HTMLDivElement>('tab-list');
+const sidebarFilter = $<HTMLInputElement>('sidebar-filter');
+const libraryList = $<HTMLDivElement>('library-list');
+const clearHistoryBtn = $<HTMLButtonElement>('clear-history-btn');
+const bookmarkBtn = $<HTMLButtonElement>('bookmark-btn');
 const newTabBtn = $<HTMLButtonElement>('new-tab-btn');
 const newPrivateBtn = $<HTMLButtonElement>('new-private-btn');
 const backBtn = $<HTMLButtonElement>('back-btn');
@@ -137,16 +169,13 @@ const ccToggleBtn = $<HTMLButtonElement>('cc-toggle-btn');
 const voiceToggleBtn = $<HTMLButtonElement>('voice-toggle-btn');
 const aiToggleBtn = $<HTMLButtonElement>('ai-toggle-btn');
 const sidePanel = $<HTMLElement>('side-panel');
+const missingKeyBanner = $<HTMLDivElement>('missing-key-banner');
+const gotoKeyBtn = $<HTMLButtonElement>('goto-key-btn');
 const captionsBar = $<HTMLElement>('captions-bar');
 const captionsText = $<HTMLSpanElement>('captions-text');
 const captionsStats = $<HTMLSpanElement>('captions-stats');
 const captionsSummarizeBtn = $<HTMLButtonElement>('captions-summarize-btn');
 const captionsCloseBtn = $<HTMLButtonElement>('captions-close-btn');
-const panelVoiceBtn = $<HTMLButtonElement>('panel-voice-btn');
-const voiceSpeakToggle = $<HTMLInputElement>('voice-speak-toggle');
-const voiceStatus = $<HTMLDivElement>('voice-status');
-const missingKeyBanner = $<HTMLDivElement>('missing-key-banner');
-const gotoKeyBtn = $<HTMLButtonElement>('goto-key-btn');
 
 const previewBtn = $<HTMLButtonElement>('preview-btn');
 const summarizeBtn = $<HTMLButtonElement>('summarize-btn');
@@ -166,6 +195,7 @@ const agentGoalInput = $<HTMLTextAreaElement>('agent-goal-input');
 const agentStartBtn = $<HTMLButtonElement>('agent-start-btn');
 const agentPauseBtn = $<HTMLButtonElement>('agent-pause-btn');
 const agentStopBtn = $<HTMLButtonElement>('agent-stop-btn');
+const agentRunsList = $<HTMLDivElement>('agent-runs-list');
 const agentMeta = $<HTMLDivElement>('agent-meta');
 const agentApprovalCard = $<HTMLDivElement>('agent-approval-card');
 const agentApprovalText = $<HTMLDivElement>('agent-approval-text');
@@ -176,11 +206,16 @@ const agentHandoffText = $<HTMLDivElement>('agent-handoff-text');
 const agentContinueBtn = $<HTMLButtonElement>('agent-continue-btn');
 const agentAnswer = $<HTMLDivElement>('agent-answer');
 const agentLogs = $<HTMLPreElement>('agent-logs');
+const panelVoiceBtn = $<HTMLButtonElement>('panel-voice-btn');
+const voiceSpeakToggle = $<HTMLInputElement>('voice-speak-toggle');
+const voiceStatus = $<HTMLDivElement>('voice-status');
 
 const keyForm = $<HTMLFormElement>('key-form');
 const keyInput = $<HTMLInputElement>('key-input');
 const keyPersist = $<HTMLInputElement>('key-persist');
 const keyStatus = $<HTMLDivElement>('key-status');
+const siteShieldBtn = $<HTMLButtonElement>('site-shield-btn');
+const mcpStatus = $<HTMLDivElement>('mcp-status');
 
 const statusPrivacy = $<HTMLSpanElement>('status-privacy');
 const statusLoad = $<HTMLSpanElement>('status-load');
@@ -190,6 +225,8 @@ const sleepSelect = $<HTMLSelectElement>('sleep-select');
 let sidebarOpen = true;
 let panelOpen = false;
 let activePane = 'ask';
+let activeLibTab: 'bookmarks' | 'history' = 'bookmarks';
+let filterText = '';
 let latestState: BrowserState | null = null;
 
 function selectPane(name: string): void {
@@ -261,10 +298,46 @@ function renderAnswer(target: HTMLDivElement, res: ResearchAnswer): void {
   }
 }
 
+function renderLibrary(state: BrowserState): void {
+  const q = filterText.trim().toLowerCase();
+  const items = activeLibTab === 'bookmarks' ? state.bookmarks : state.history;
+  const filtered = q
+    ? items.filter((i) => i.title.toLowerCase().includes(q) || i.url.toLowerCase().includes(q))
+    : items;
+
+  libraryList.replaceChildren();
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'pane-note';
+    empty.textContent = activeLibTab === 'bookmarks' ? 'No bookmarks yet (click ☆).' : 'No history yet.';
+    libraryList.appendChild(empty);
+    return;
+  }
+
+  for (const item of filtered.slice(0, 40)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lib-item';
+    btn.textContent = item.title || item.url;
+    btn.title = item.url;
+    btn.addEventListener('click', () => void window.glance.createTab('normal', item.url));
+    libraryList.appendChild(btn);
+  }
+}
+
 function render(state: BrowserState): void {
   latestState = state;
+  for (const pill of Array.from(document.querySelectorAll<HTMLButtonElement>('.ws-pill'))) {
+    pill.classList.toggle('active', pill.dataset.ws === state.activeWorkspace);
+  }
+
+  const q = filterText.trim().toLowerCase();
   tabList.replaceChildren();
   for (const tab of state.tabs) {
+    const matchesWs = state.activeWorkspace === 'All' || tab.workspace === state.activeWorkspace || tab.id === state.activeTabId;
+    const matchesFilter = !q || tab.title.toLowerCase().includes(q) || tab.url.toLowerCase().includes(q);
+    if (!matchesWs || !matchesFilter) continue;
+
     const el = document.createElement('div');
     el.className =
       'tab' +
@@ -298,6 +371,8 @@ function render(state: BrowserState): void {
     tabList.appendChild(el);
   }
 
+  renderLibrary(state);
+
   const prevChecked = new Set(
     Array.from(researchTabList.querySelectorAll<HTMLInputElement>('input:checked')).map((i) => i.value)
   );
@@ -320,6 +395,8 @@ function render(state: BrowserState): void {
   backBtn.disabled = !active?.canGoBack;
   fwdBtn.disabled = !active?.canGoForward;
   reloadBtn.textContent = active?.isLoading ? '…' : '⟳';
+  const bookmarked = Boolean(active?.url && state.bookmarks.some((b) => b.url === active.url));
+  bookmarkBtn.textContent = bookmarked ? '★' : '☆';
   engineSelect.value = state.searchEngine;
   sleepSelect.value = String(state.resources.sleepMinutes);
   titlebarUrlHint.textContent = active?.url || active?.title || '';
@@ -329,8 +406,8 @@ function render(state: BrowserState): void {
   }
 
   const blockedHere = active?.blockedCount ?? 0;
-  if (!state.shieldEnabled) {
-    shieldBtn.textContent = '🛡 Off';
+  if (!state.shieldEnabled || state.activeSiteAllowed) {
+    shieldBtn.textContent = state.activeSiteAllowed ? '🛡 Site Allowed' : '🛡 Off';
     shieldBtn.className = 'badge off';
   } else if (active?.mode === 'private') {
     shieldBtn.textContent = `🕶 Private · 🛡 ${blockedHere}`;
@@ -339,6 +416,10 @@ function render(state: BrowserState): void {
     shieldBtn.textContent = `🛡 ${blockedHere}`;
     shieldBtn.className = 'badge';
   }
+
+  siteShieldBtn.textContent = state.activeSiteAllowed
+    ? 'Shield bypassed for this site (click to re-enable)'
+    : 'Shield active for this site (click to allow site)';
 
   statusPrivacy.textContent = `🛡 Blocked: ${state.totalBlocked}`;
   statusLoad.textContent = active?.loadMs != null ? `⚡ ${active.loadMs} ms` : '⚡ —';
@@ -349,27 +430,52 @@ function render(state: BrowserState): void {
       : `RAM: ${totalRamMb} MB`;
 
   missingKeyBanner.classList.toggle('hidden', state.hasApiKey || activePane === 'key');
-
-  const ag = state.agent;
-  const busy = ['running', 'paused', 'awaiting_approval', 'awaiting_human'].includes(ag.status);
-  agentStartBtn.disabled = busy;
-  agentPauseBtn.textContent = ag.status === 'paused' ? 'Resume' : 'Pause';
-  agentPauseBtn.disabled = !['running', 'paused'].includes(ag.status);
-  agentStopBtn.disabled = !busy;
-  agentMeta.textContent = `Status: ${ag.status} · Step ${ag.step}/${ag.maxSteps} · ${ag.tokens} tokens (${ag.model})`;
-  agentApprovalCard.classList.toggle('hidden', !ag.pendingApproval);
-  if (ag.pendingApproval) agentApprovalText.textContent = `⚠️ Confirm risky action: ${ag.pendingApproval}`;
-  agentHandoffCard.classList.toggle('hidden', !ag.handoffReason);
-  if (ag.handoffReason) agentHandoffText.textContent = `✋ Human needed in 🤖 tab: ${ag.handoffReason}`;
-  agentAnswer.textContent = ag.finalAnswer ? `Answer: ${ag.finalAnswer}` : '';
-  agentLogs.textContent = ag.logs.join('\n');
-  agentLogs.scrollTop = agentLogs.scrollHeight;
-
   aiToggleBtn.textContent = state.hasApiKey ? '✨ AI' : '🔑 AI';
   if (!state.hasApiKey && keyStatus.textContent.startsWith('No API key')) {
     keyStatus.textContent = 'No API key saved yet. Paste a free Google AI Studio key above.';
   } else if (state.hasApiKey && !keyStatus.textContent.includes('verified')) {
     keyStatus.textContent = '✅ Gemini API key active (ready for Ask, Research, Agent, CC & Voice).';
+  }
+
+  mcpStatus.textContent = state.mcpPort
+    ? `Listening on 127.0.0.1:${state.mcpPort} (token in ~/.glance/bridge.json)`
+    : 'Bridge inactive';
+
+  // Multi-agent dashboard
+  agentRunsList.replaceChildren();
+  for (const r of state.agents.runs) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'agent-run-chip' + (r.id === state.agents.selectedRunId ? ' active' : '');
+    chip.textContent = `🤖 ${r.status.toUpperCase()} · ${r.goal.slice(0, 32)} (${r.step}/${r.maxSteps})`;
+    chip.addEventListener('click', () => void window.glance.agentSelect(r.id));
+    agentRunsList.appendChild(chip);
+  }
+
+  const ag = state.agents.runs.find((r) => r.id === state.agents.selectedRunId) ?? state.agents.runs[0];
+  if (!ag) {
+    agentStartBtn.disabled = false;
+    agentPauseBtn.disabled = true;
+    agentStopBtn.disabled = true;
+    agentMeta.textContent = 'Idle · Start one or more concurrent 🤖 agents';
+    agentApprovalCard.classList.add('hidden');
+    agentHandoffCard.classList.add('hidden');
+    agentAnswer.textContent = '';
+    agentLogs.textContent = '';
+  } else {
+    const busy = ['running', 'paused', 'awaiting_approval', 'awaiting_human'].includes(ag.status);
+    agentStartBtn.disabled = false; // Allow spawning concurrent independent agents
+    agentPauseBtn.textContent = ag.status === 'paused' ? 'Resume' : 'Pause';
+    agentPauseBtn.disabled = !['running', 'paused'].includes(ag.status);
+    agentStopBtn.disabled = !busy;
+    agentMeta.textContent = `${ag.id} · ${ag.status} · Step ${ag.step}/${ag.maxSteps} · ${ag.tokens} tokens (${ag.model})`;
+    agentApprovalCard.classList.toggle('hidden', !ag.pendingApproval);
+    if (ag.pendingApproval) agentApprovalText.textContent = `⚠️ Confirm risky action: ${ag.pendingApproval}`;
+    agentHandoffCard.classList.toggle('hidden', !ag.handoffReason);
+    if (ag.handoffReason) agentHandoffText.textContent = `✋ Human needed in 🤖 tab: ${ag.handoffReason}`;
+    agentAnswer.textContent = ag.finalAnswer ? `Answer: ${ag.finalAnswer}` : '';
+    agentLogs.textContent = ag.logs.join('\n');
+    agentLogs.scrollTop = agentLogs.scrollHeight;
   }
 
   document.title = active?.title ? `${active.title} — Glance` : 'Glance';
@@ -381,10 +487,35 @@ for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.pane
   });
 }
 
+for (const pill of Array.from(document.querySelectorAll<HTMLButtonElement>('.ws-pill'))) {
+  pill.addEventListener('click', () => {
+    const ws = pill.dataset.ws as WorkspaceName | 'All';
+    void window.glance.setWorkspace(ws);
+  });
+}
+
+for (const lbtn of Array.from(document.querySelectorAll<HTMLButtonElement>('.lib-tab'))) {
+  lbtn.addEventListener('click', () => {
+    activeLibTab = lbtn.dataset.lib === 'history' ? 'history' : 'bookmarks';
+    for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('.lib-tab'))) {
+      b.classList.toggle('active', b === lbtn);
+    }
+    if (latestState) renderLibrary(latestState);
+  });
+}
+
+sidebarFilter.addEventListener('input', () => {
+  filterText = sidebarFilter.value;
+  if (latestState) render(latestState);
+});
+
 gotoKeyBtn.addEventListener('click', () => selectPane('key'));
 sidebarToggleBtn.addEventListener('click', toggleSidebar);
 newTabBtn.addEventListener('click', () => void window.glance.createTab('normal'));
 newPrivateBtn.addEventListener('click', () => void window.glance.createTab('private'));
+bookmarkBtn.addEventListener('click', () => void window.glance.toggleBookmark());
+clearHistoryBtn.addEventListener('click', () => void window.glance.clearHistory());
+siteShieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 aiToggleBtn.addEventListener('click', togglePanel);
 
 urlForm.addEventListener('submit', (event) => {
@@ -423,7 +554,7 @@ previewBtn.addEventListener('click', async () => {
 });
 
 summarizeBtn.addEventListener('click', async () => {
-  askOutput.textContent = 'Summarizing with gemini-3.5-flash-lite…';
+  askOutput.textContent = 'Summarizing…';
   try {
     renderAnswer(askOutput, await window.glance.askPage(null));
   } catch (err) {
@@ -435,7 +566,7 @@ askForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const q = askInput.value.trim();
   if (!q) return;
-  askOutput.textContent = 'Thinking with gemini-3.5-flash-lite…';
+  askOutput.textContent = 'Thinking…';
   try {
     renderAnswer(askOutput, await window.glance.askPage(q));
   } catch (err) {
@@ -446,7 +577,7 @@ askForm.addEventListener('submit', async (event) => {
 researchForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const ids = Array.from(researchTabList.querySelectorAll<HTMLInputElement>('input:checked')).map((i) => i.value);
-  researchOutput.textContent = 'Synthesizing across tabs with gemini-4-neon…';
+  researchOutput.textContent = 'Synthesizing across tabs…';
   try {
     renderAnswer(researchOutput, await window.glance.researchTabs(ids, researchInput.value));
   } catch (err) {
@@ -462,13 +593,23 @@ agentForm.addEventListener('submit', (event) => {
 });
 
 agentPauseBtn.addEventListener('click', () => {
-  if (latestState?.agent.status === 'paused') void window.glance.agentResume();
-  else void window.glance.agentPause();
+  const runId = latestState?.agents.selectedRunId ?? undefined;
+  const run = latestState?.agents.runs.find((r) => r.id === runId);
+  if (run?.status === 'paused') void window.glance.agentResume(runId);
+  else void window.glance.agentPause(runId);
 });
-agentStopBtn.addEventListener('click', () => void window.glance.agentStop());
-agentAllowBtn.addEventListener('click', () => void window.glance.agentApprove(true));
-agentDenyBtn.addEventListener('click', () => void window.glance.agentApprove(false));
-agentContinueBtn.addEventListener('click', () => void window.glance.agentResume());
+agentStopBtn.addEventListener('click', () => {
+  void window.glance.agentStop(latestState?.agents.selectedRunId ?? undefined);
+});
+agentAllowBtn.addEventListener('click', () => {
+  void window.glance.agentApprove(true, latestState?.agents.selectedRunId ?? undefined);
+});
+agentDenyBtn.addEventListener('click', () => {
+  void window.glance.agentApprove(false, latestState?.agents.selectedRunId ?? undefined);
+});
+agentContinueBtn.addEventListener('click', () => {
+  void window.glance.agentResume(latestState?.agents.selectedRunId ?? undefined);
+});
 
 keyForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -503,7 +644,7 @@ window.glance.onToggleSidebar(toggleSidebar);
 window.glance.onStateChange(render);
 void window.glance.getState().then(render);
 
-// --- Live Captions & Voice Agent (VAD + Token-Optimal Routing) ---
+// --- Live Captions & Voice Agent ---
 let captionsOn = false;
 let captionTokens = 0;
 let silentChunksSkipped = 0;
@@ -564,7 +705,7 @@ captionsCloseBtn.addEventListener('click', () => {
 captionsSummarizeBtn.addEventListener('click', async () => {
   if (!panelOpen) togglePanel();
   selectPane('ask');
-  askOutput.textContent = 'Summarizing live captions with gemini-3.5-flash-lite…';
+  askOutput.textContent = 'Summarizing live captions…';
   try {
     const res = await window.glance.summarizeTranscript(transcriptLines.join(' '));
     renderAnswer(askOutput, res);
@@ -592,7 +733,7 @@ const micRecorder = new MicVoiceRecorder(
       return;
     }
 
-    voiceStatus.textContent = 'Transcribing with gemini-transcribe-1…';
+    voiceStatus.textContent = 'Transcribing…';
     void window.glance
       .runVoiceCommand(wavBase64)
       .then((res) => {

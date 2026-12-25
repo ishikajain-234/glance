@@ -139,6 +139,26 @@ This document grows after every milestone so you understand **every file and lin
 - `routeVoiceTranscript()` routes deterministic browser commands (`"go back"`, `"new tab"`, `"open gmail"`) locally with **0 LLM tokens**; single-page questions/summaries go to `gemini-3.5-flash-lite`; only multi-step goals invoke `gemini-4-hydrogen` in the isolated agent tab.
 - Spoken replies use the browser's built-in `window.speechSynthesis` (**0 TTS tokens**).
 
+---
+
+## Day 5: Bookmarks, History, Workspaces, Per-Site Shield, Multi-Agent & MCP Bridge
+
+### 1. Bookmarks & History (`src/main/library.ts`)
+- Persists bookmarks and up to 200 history visits in `glance-library.json`.
+- `TabManager` calls `onVisit` **only** when `tab.mode === 'normal'` and `isSafeWebUrl(url)` — Private tabs (`🕶`) and Agent tabs (`🤖`) are **never** written to history.
+
+### 2. Workspaces & Per-Site Privacy (`src/main/tabs.ts`, `src/main/privacy.ts`)
+- Tabs track a `workspace` (`Work` | `Study` | `Personal`) so clicking workspace pills in the sidebar filters tabs by context without closing them.
+- `PrivacyShield.allowedSites` (persisted in `settings.ts`) lets users bypass or re-enable tracker blocking for the active site's hostname without disabling the shield globally.
+
+### 3. Concurrent Multi-Agent Dashboard (`src/main/agent.ts`)
+- `AgentController` manages a `Map<string, InternalRun>` so multiple independent `🤖` tabs can execute concurrently, each with its own `prevSnapshot`, step count, approval gate, and pause/stop controls, without interrupting normal human tabs.
+
+### 4. Localhost Bridge & Zero-Dependency MCP Server (`src/main/mcp-bridge.ts`, `src/mcp/server.ts`)
+- `McpBridgeServer` binds strictly to `127.0.0.1` on an ephemeral port and writes `{ port, token, pid }` to `~/.glance/bridge.json` with `0600` file permissions.
+- `src/mcp/server.ts` implements MCP JSON-RPC 2.0 over `stdin`/`stdout` (zero `console.log`, pure Node `readline` + `fetch`), letting CLI agents like Claude Code call `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`, and `browser_back` on an isolated Glance tab.
+
+
 
 
 

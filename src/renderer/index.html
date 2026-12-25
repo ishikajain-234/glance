@@ -58,6 +58,7 @@
             <button id="back-btn" type="button" title="Back" disabled>←</button>
             <button id="fwd-btn" type="button" title="Forward" disabled>→</button>
             <button id="reload-btn" type="button" title="Reload">⟳</button>
+            <button id="bookmark-btn" type="button" title="Bookmark this page">☆</button>
             <select id="engine-select" class="engine-select" title="Default search engine">
               <option value="brave">Brave</option>
               <option value="duckduckgo">DDG</option>
@@ -82,8 +83,26 @@
             </button>
           </div>
 
+          <div id="workspace-pills" class="workspace-pills">
+            <button type="button" class="ws-pill active" data-ws="All">All</button>
+            <button type="button" class="ws-pill" data-ws="Work">Work</button>
+            <button type="button" class="ws-pill" data-ws="Study">Study</button>
+            <button type="button" class="ws-pill" data-ws="Personal">Personal</button>
+          </div>
+
+          <input id="sidebar-filter" class="sidebar-filter" type="text" placeholder="Filter tabs, bookmarks, history…" />
+
           <div class="section-label">TABS</div>
           <div id="tab-list" class="tab-list"></div>
+
+          <div class="library-section">
+            <div class="library-header">
+              <button type="button" class="lib-tab active" data-lib="bookmarks">★ Bookmarks</button>
+              <button type="button" class="lib-tab" data-lib="history">🕒 History</button>
+              <button id="clear-history-btn" type="button" class="mini-btn" title="Clear history">Clear</button>
+            </div>
+            <div id="library-list" class="library-list"></div>
+          </div>
         </aside>
 
         <div class="viewport-frame"></div>
@@ -136,6 +155,7 @@
                 <button id="agent-stop-btn" type="button" class="danger">Stop</button>
               </div>
             </form>
+            <div id="agent-runs-list" class="agent-runs"></div>
             <div id="agent-meta" class="meta-line">Idle · 0 tokens</div>
             <div class="voice-box card">
               <div class="row-actions">
@@ -173,6 +193,14 @@
               <button type="submit" class="primary">Save API Key</button>
             </form>
             <div id="key-status" class="card">No API key saved yet.</div>
+            <div class="card">
+              <div class="pane-note">Per-site Privacy Override</div>
+              <button id="site-shield-btn" type="button">Shield active for current site</button>
+            </div>
+            <div class="card">
+              <div class="pane-note">CLI / MCP Bridge for Claude Code &amp; Gemini CLI</div>
+              <div id="mcp-status" class="meta-line">Bridge starting…</div>
+            </div>
           </section>
         </aside>
       </div>

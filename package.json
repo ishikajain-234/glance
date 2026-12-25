@@ -4,6 +4,9 @@
   "private": true,
   "description": "Privacy-first, AI-ready browser built on Electron and TypeScript.",
   "main": "dist/src/main/main.js",
+  "bin": {
+    "glance-mcp": "dist/src/mcp/server.js"
+  },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "build:main": "tsc -p tsconfig.json",

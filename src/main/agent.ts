@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import type { AgentState, AgentStatus } from '../shared/types';
+import type { AgentDashboardState, AgentRunState, AgentStatus } from '../shared/types';
 import { runGeminiTurn, selectModelForTask, type ToolDeclaration } from './ai';
 import {
   clickRef,
@@ -50,7 +50,6 @@ export function resolveQuickNavigation(goal: string): { url: string; onlyOpen: b
     return { url: KNOWN_SITE_SHORTCUTS[lower], onlyOpen: true };
   }
 
-  // Check multi-word goal starting with a known site, e.g. "open gmail and find ..."
   for (const [alias, url] of Object.entries(KNOWN_SITE_SHORTCUTS)) {
     if (lower.startsWith(`${alias} `)) {
       return { url, onlyOpen: false };
@@ -162,14 +161,23 @@ const AGENT_SYSTEM_PROMPT = [
   'When you have the answer requested by the user, call done with a concise answer.',
 ].join(' ');
 
+interface InternalRun {
+  state: AgentRunState;
+  prevSnapshot: PageSnapshot | null;
+  history: string[];
+  stopRequested: boolean;
+  paused: boolean;
+  resumeWaiter: (() => void) | null;
+  approvalWaiter: ((allowed: boolean) => void) | null;
+}
+
+/**
+ * Manages multiple independent, concurrent AI agent runs — each inside its own isolated 🤖 tab.
+ */
 export class AgentController {
-  private state: AgentState = this.emptyState();
-  private prevSnapshot: PageSnapshot | null = null;
-  private history: string[] = [];
-  private stopRequested = false;
-  private paused = false;
-  private resumeWaiter: (() => void) | null = null;
-  private approvalWaiter: ((allowed: boolean) => void) | null = null;
+  private readonly runs = new Map<string, InternalRun>();
+  private selectedRunId: string | null = null;
+  private counter = 0;
 
   constructor(
     private readonly getApiKey: () => string,
@@ -178,103 +186,143 @@ export class AgentController {
     private readonly onChanged: () => void
   ) {}
 
-  getState(): AgentState {
-    return { ...this.state, logs: [...this.state.logs] };
+  getDashboardState(): AgentDashboardState {
+    return {
+      runs: Array.from(this.runs.values())
+        .map((r) => ({ ...r.state, logs: [...r.state.logs] }))
+        .reverse(),
+      selectedRunId: this.selectedRunId,
+    };
   }
 
-  start(goal: string, startUrl?: string): void {
+  selectRun(runId: string): void {
+    if (this.runs.has(runId)) {
+      this.selectedRunId = runId;
+      this.onChanged();
+    }
+  }
+
+  start(goal: string, startUrl?: string): string {
     const trimmed = goal.trim();
     if (!trimmed) throw new Error('Enter a goal for the agent.');
-    if (this.isBusy()) throw new Error('An agent run is already active. Stop it first.');
 
     const quickNav = !startUrl ? resolveQuickNavigation(trimmed) : null;
     const initialUrl = startUrl ?? quickNav?.url;
     const { tabId } = this.createAgentTab(initialUrl);
-    this.stopRequested = false;
-    this.paused = false;
-    this.prevSnapshot = null;
-    this.history = [];
-    this.state = {
-      status: 'running',
-      tabId,
-      goal: trimmed,
-      step: 0,
-      maxSteps: MAX_AGENT_STEPS,
-      tokens: 0,
-      model: selectModelForTask('agent'),
-      logs: [`Started isolated 🤖 tab (${tabId}) for goal: "${trimmed}"`],
-      pendingApproval: null,
-      handoffReason: null,
-      finalAnswer: null,
+
+    const id = `agent-${++this.counter}`;
+    const run: InternalRun = {
+      state: {
+        id,
+        status: 'running',
+        tabId,
+        goal: trimmed,
+        step: 0,
+        maxSteps: MAX_AGENT_STEPS,
+        tokens: 0,
+        model: selectModelForTask('agent'),
+        logs: [`Started isolated 🤖 tab (${tabId}) for goal: "${trimmed}"`],
+        pendingApproval: null,
+        handoffReason: null,
+        finalAnswer: null,
+      },
+      prevSnapshot: null,
+      history: [],
+      stopRequested: false,
+      paused: false,
+      resumeWaiter: null,
+      approvalWaiter: null,
     };
+
+    this.runs.set(id, run);
+    this.selectedRunId = id;
     this.onChanged();
-    void this.runLoop(initialUrl, Boolean(quickNav?.onlyOpen));
+    void this.runLoop(run, initialUrl, Boolean(quickNav?.onlyOpen));
+    return id;
   }
 
-  pause(): void {
-    if (this.state.status !== 'running') return;
-    this.paused = true;
-    this.setStatus('paused', 'Paused by user.');
+  pause(runId?: string): void {
+    const run = this.resolveRun(runId);
+    if (!run || run.state.status !== 'running') return;
+    run.paused = true;
+    this.setStatus(run, 'paused', 'Paused by user.');
   }
 
-  resume(): void {
-    if (this.state.status !== 'paused' && this.state.status !== 'awaiting_human') return;
-    this.paused = false;
-    this.state.handoffReason = null;
-    this.setStatus('running', 'Resumed by user.');
-    this.resumeWaiter?.();
-    this.resumeWaiter = null;
+  resume(runId?: string): void {
+    const run = this.resolveRun(runId);
+    if (!run || (run.state.status !== 'paused' && run.state.status !== 'awaiting_human')) return;
+    run.paused = false;
+    run.state.handoffReason = null;
+    this.setStatus(run, 'running', 'Resumed by user.');
+    run.resumeWaiter?.();
+    run.resumeWaiter = null;
   }
 
-  resolveApproval(allowed: boolean): void {
-    if (this.state.status !== 'awaiting_approval' || !this.approvalWaiter) return;
-    this.state.pendingApproval = null;
-    this.state.status = 'running';
+  resolveApproval(allowed: boolean, runId?: string): void {
+    const run = this.resolveRun(runId);
+    if (!run || run.state.status !== 'awaiting_approval' || !run.approvalWaiter) return;
+    run.state.pendingApproval = null;
+    run.state.status = 'running';
     this.onChanged();
-    const resolve = this.approvalWaiter;
-    this.approvalWaiter = null;
+    const resolve = run.approvalWaiter;
+    run.approvalWaiter = null;
     resolve(allowed);
   }
 
-  stop(): void {
-    this.stopRequested = true;
-    this.paused = false;
-    this.approvalWaiter?.(false);
-    this.approvalWaiter = null;
-    this.resumeWaiter?.();
-    this.resumeWaiter = null;
-    if (this.isBusy()) {
-      this.state.pendingApproval = null;
-      this.state.handoffReason = null;
-      this.setStatus('stopped', 'Stopped by user.');
+  stop(runId?: string): void {
+    const run = this.resolveRun(runId);
+    if (!run) return;
+    this.stopRun(run);
+  }
+
+  stopAll(): void {
+    for (const run of this.runs.values()) {
+      this.stopRun(run);
     }
   }
 
-  private isBusy(): boolean {
-    return ['running', 'paused', 'awaiting_approval', 'awaiting_human'].includes(this.state.status);
+  private stopRun(run: InternalRun): void {
+    run.stopRequested = true;
+    run.paused = false;
+    run.approvalWaiter?.(false);
+    run.approvalWaiter = null;
+    run.resumeWaiter?.();
+    run.resumeWaiter = null;
+    if (this.isRunBusy(run)) {
+      run.state.pendingApproval = null;
+      run.state.handoffReason = null;
+      this.setStatus(run, 'stopped', 'Stopped by user.');
+    }
   }
 
-  private async runLoop(initialUrl?: string, onlyOpen = false): Promise<void> {
+  private resolveRun(runId?: string): InternalRun | undefined {
+    const target = runId ?? this.selectedRunId;
+    return target ? this.runs.get(target) : undefined;
+  }
+
+  private isRunBusy(run: InternalRun): boolean {
+    return ['running', 'paused', 'awaiting_approval', 'awaiting_human'].includes(run.state.status);
+  }
+
+  private async runLoop(run: InternalRun, initialUrl?: string, onlyOpen = false): Promise<void> {
     try {
       const apiKey = this.getApiKey();
-      const tabId = this.state.tabId!;
+      const tabId = run.state.tabId;
       const wc = this.getWebContents(tabId);
       if (!wc) throw new Error('Agent tab is no longer available.');
 
       if (initialUrl) {
-        this.log(`Loading ${initialUrl}…`);
-        this.history.push(`Opened ${initialUrl}`);
+        this.log(run, `Loading ${initialUrl}…`);
+        run.history.push(`Opened ${initialUrl}`);
 
-        // Simple navigation goals like "open gmail" succeed immediately without waiting or LLM calls
         if (onlyOpen) {
-          this.state.finalAnswer = apiKey
+          run.state.finalAnswer = apiKey
             ? `Opened ${initialUrl}`
             : `Opened ${initialUrl} (add a Gemini API key in the Key tab for multi-step AI tasks)`;
-          this.setStatus('done', this.state.finalAnswer);
+          this.setStatus(run, 'done', run.state.finalAnswer);
           return;
         }
 
-        // For multi-step goals, wait briefly for initial page render before Step 1 snapshot
         for (let i = 0; i < 20 && wc.isLoading(); i++) {
           await new Promise((r) => setTimeout(r, 250));
         }
@@ -285,24 +333,28 @@ export class AgentController {
       }
 
       for (let step = 1; step <= MAX_AGENT_STEPS; step++) {
-        await this.waitIfPaused();
-        if (this.stopRequested) return;
+        await this.waitIfPaused(run);
+        if (run.stopRequested) return;
 
         const currentWc = this.getWebContents(tabId);
         if (!currentWc) throw new Error('Agent tab was closed.');
 
-        this.state.step = step;
+        run.state.step = step;
         const snap = await readPageSnapshot(currentWc);
         const warning = scanForInjection(snap);
-        if (warning) this.log(`⚠️ ${warning}`);
+        if (warning) this.log(run, `⚠️ ${warning}`);
 
-        const rawView = this.prevSnapshot ? diffSnapshots(this.prevSnapshot, snap) : formatSnapshot(snap);
+        const rawView = run.prevSnapshot
+          ? diffSnapshots(run.prevSnapshot, snap)
+          : formatSnapshot(snap);
         const safeView = redactPii(rawView).text;
 
         const prompt = [
-          `Goal: ${this.state.goal}`,
+          `Goal: ${run.state.goal}`,
           `Step: ${step}/${MAX_AGENT_STEPS}`,
-          this.history.length > 0 ? `Recent actions:\n- ${this.history.slice(-8).join('\n- ')}` : 'Recent actions: (none)',
+          run.history.length > 0
+            ? `Recent actions:\n- ${run.history.slice(-8).join('\n- ')}`
+            : 'Recent actions: (none)',
           warning ? `SECURITY ALERT: ${warning}` : '',
           `<page>\n${safeView}\n</page>`,
         ]
@@ -318,64 +370,64 @@ export class AgentController {
           maxOutputTokens: 400,
         });
 
-        this.state.model = turn.model;
-        this.state.tokens += turn.tokens;
-        if (this.stopRequested) return;
+        run.state.model = turn.model;
+        run.state.tokens += turn.tokens;
+        if (run.stopRequested) return;
 
         if (!turn.toolCall) {
-          this.state.finalAnswer = turn.text || 'Agent finished without tool call.';
-          this.setStatus('done', `Finished: ${this.state.finalAnswer}`);
+          run.state.finalAnswer = turn.text || 'Agent finished without tool call.';
+          this.setStatus(run, 'done', `Finished: ${run.state.finalAnswer}`);
           return;
         }
 
         const { name, args } = turn.toolCall;
         if (name === 'done') {
           const answer = typeof args.answer === 'string' ? args.answer : turn.text || 'Done.';
-          this.state.finalAnswer = answer;
-          this.setStatus('done', `Done: ${answer}`);
+          run.state.finalAnswer = answer;
+          this.setStatus(run, 'done', `Done: ${answer}`);
           return;
         }
 
         if (name === 'ask_human') {
           const reason = typeof args.reason === 'string' ? args.reason : 'Manual action required.';
-          this.state.handoffReason = reason;
-          this.paused = true;
-          this.setStatus('awaiting_human', `Human handoff requested: ${reason}`);
-          await this.waitIfPaused();
-          if (this.stopRequested) return;
-          this.prevSnapshot = null;
-          this.history.push(`Human completed: ${reason}`);
+          run.state.handoffReason = reason;
+          run.paused = true;
+          this.setStatus(run, 'awaiting_human', `Human handoff requested: ${reason}`);
+          await this.waitIfPaused(run);
+          if (run.stopRequested) return;
+          run.prevSnapshot = null;
+          run.history.push(`Human completed: ${reason}`);
           continue;
         }
 
         const riskyReason = isRiskyAction({ name, args }, snap);
         if (riskyReason) {
-          this.state.pendingApproval = riskyReason;
-          this.setStatus('awaiting_approval', `Approval needed: ${riskyReason}`);
+          run.state.pendingApproval = riskyReason;
+          this.setStatus(run, 'awaiting_approval', `Approval needed: ${riskyReason}`);
           const allowed = await new Promise<boolean>((resolve) => {
-            this.approvalWaiter = resolve;
+            run.approvalWaiter = resolve;
           });
-          if (this.stopRequested) return;
+          if (run.stopRequested) return;
           if (!allowed) {
             const note = `DENIED by user: ${riskyReason}`;
-            this.log(note);
-            this.history.push(note);
+            this.log(run, note);
+            run.history.push(note);
             continue;
           }
-          this.log(`Approved by user: ${riskyReason}`);
+          this.log(run, `Approved by user: ${riskyReason}`);
         }
 
         const outcome = await this.executeTool(currentWc, name, args);
-        this.log(`Step ${step}: ${outcome}`);
-        this.history.push(outcome);
-        this.prevSnapshot = snap;
+        this.log(run, `Step ${step}: ${outcome}`);
+        run.history.push(outcome);
+        run.prevSnapshot = snap;
       }
 
-      this.setStatus('stopped', `Reached max step limit (${MAX_AGENT_STEPS}).`);
+      this.setStatus(run, 'stopped', `Reached max step limit (${MAX_AGENT_STEPS}).`);
     } catch (err) {
-      if (!this.stopRequested) {
+      if (!run.stopRequested) {
         const message = err instanceof Error ? err.message : String(err);
-        this.setStatus('error', `Error: ${message}`);
+        this.setStatus(run, 'error', `Error: ${message}`);
       }
     }
   }
@@ -399,36 +451,20 @@ export class AgentController {
     }
   }
 
-  private async waitIfPaused(): Promise<void> {
-    if (!this.paused || this.stopRequested) return;
+  private async waitIfPaused(run: InternalRun): Promise<void> {
+    if (!run.paused || run.stopRequested) return;
     await new Promise<void>((resolve) => {
-      this.resumeWaiter = resolve;
+      run.resumeWaiter = resolve;
     });
   }
 
-  private setStatus(status: AgentStatus, logEntry: string): void {
-    this.state.status = status;
-    this.log(logEntry);
+  private setStatus(run: InternalRun, status: AgentStatus, logEntry: string): void {
+    run.state.status = status;
+    this.log(run, logEntry);
   }
 
-  private log(entry: string): void {
-    this.state.logs.push(entry);
+  private log(run: InternalRun, entry: string): void {
+    run.state.logs.push(entry);
     this.onChanged();
-  }
-
-  private emptyState(): AgentState {
-    return {
-      status: 'idle',
-      tabId: null,
-      goal: '',
-      step: 0,
-      maxSteps: MAX_AGENT_STEPS,
-      tokens: 0,
-      model: selectModelForTask('agent'),
-      logs: [],
-      pendingApproval: null,
-      handoffReason: null,
-      finalAnswer: null,
-    };
   }
 }

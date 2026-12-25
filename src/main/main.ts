@@ -1,10 +1,12 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, ipcMain, Menu, session, WebContentsView } from 'electron';
-import { TabMode } from '../shared/types';
+import { TabMode, WorkspaceName } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
 import { runGeminiTurn, transcribeAudioWav, verifyApiKey } from './ai';
+import { LibraryStore } from './library';
+import { McpBridgeServer } from './mcp-bridge';
 import { PrivacyShield } from './privacy';
 import { redactPii } from './redact';
 import { askOrSummarizePage, buildConsentPreview, researchAcrossTabs } from './research';
@@ -41,9 +43,11 @@ let mainWindow: BaseWindow | null = null;
 let shellView: WebContentsView | null = null;
 let tabManager: TabManager | null = null;
 let settings: SettingsStore | null = null;
+let library: LibraryStore | null = null;
 let shield: PrivacyShield | null = null;
 let resources: ResourceMonitor | null = null;
 let agent: AgentController | null = null;
+let mcpBridge: McpBridgeServer | null = null;
 let sidebarOpen = true;
 let panelOpen = false;
 let captionsOpen = false;
@@ -137,6 +141,36 @@ function registerIpc(): void {
     const next = !shield.isEnabled();
     shield.setEnabled(next);
     settings?.update({ shieldEnabled: next });
+    pushState();
+  });
+
+  ipcMain.handle('privacy:toggle-site', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const active = tabManager?.getActiveWebContents();
+    if (!active || !shield) return;
+    shield.toggleSiteAllowed(active.wc.getURL());
+    settings?.update({ allowedSites: shield.getAllowedSites() });
+    pushState();
+  });
+
+  ipcMain.handle('tabs:set-workspace', (event, ws: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const valid = ws === 'All' || ws === 'Work' || ws === 'Study' || ws === 'Personal';
+    if (!valid) throw new Error('Expected workspace name');
+    tabManager?.setWorkspaceFilter(ws as WorkspaceName | 'All');
+  });
+
+  ipcMain.handle('library:toggle-bookmark', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const active = tabManager?.getActiveWebContents();
+    if (!active || !library) return;
+    library.toggleBookmark(active.wc.getURL(), active.wc.getTitle());
+    pushState();
+  });
+
+  ipcMain.handle('library:clear-history', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    library?.clearHistory();
     pushState();
   });
 
@@ -343,27 +377,35 @@ function registerIpc(): void {
     const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
     const goal = typeof obj.goal === 'string' ? obj.goal : '';
     const startUrl = typeof obj.startUrl === 'string' && obj.startUrl.trim() ? obj.startUrl.trim() : undefined;
-    agent?.start(goal, startUrl);
+    return agent?.start(goal, startUrl) ?? '';
   });
 
-  ipcMain.handle('agent:pause', (event) => {
+  ipcMain.handle('agent:select', (event, runId: unknown) => {
     assertTrustedIpc(event, shellUrl);
-    agent?.pause();
+    if (typeof runId === 'string') agent?.selectRun(runId);
   });
 
-  ipcMain.handle('agent:resume', (event) => {
+  ipcMain.handle('agent:pause', (event, runId: unknown) => {
     assertTrustedIpc(event, shellUrl);
-    agent?.resume();
+    agent?.pause(typeof runId === 'string' ? runId : undefined);
   });
 
-  ipcMain.handle('agent:stop', (event) => {
+  ipcMain.handle('agent:resume', (event, runId: unknown) => {
     assertTrustedIpc(event, shellUrl);
-    agent?.stop();
+    agent?.resume(typeof runId === 'string' ? runId : undefined);
   });
 
-  ipcMain.handle('agent:approve', (event, allowed: unknown) => {
+  ipcMain.handle('agent:stop', (event, runId: unknown) => {
     assertTrustedIpc(event, shellUrl);
-    agent?.resolveApproval(Boolean(allowed));
+    agent?.stop(typeof runId === 'string' ? runId : undefined);
+  });
+
+  ipcMain.handle('agent:approve', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const allowed = typeof payload === 'boolean' ? payload : Boolean(obj.allowed);
+    const runId = typeof obj.runId === 'string' ? obj.runId : undefined;
+    agent?.resolveApproval(allowed, runId);
   });
 
   ipcMain.handle('tabs:state', (event) => {
@@ -446,11 +488,16 @@ function installMenu(): void {
 async function createBrowserWindow(): Promise<void> {
   const appName = app.getName();
   settings = new SettingsStore();
+  library = new LibraryStore();
   const saved = settings.getAll();
 
-  shield = new PrivacyShield(trackersPath, (wcId) => {
-    tabManager?.incrementBlockedCount(wcId);
-  });
+  shield = new PrivacyShield(
+    trackersPath,
+    (wcId) => {
+      tabManager?.incrementBlockedCount(wcId);
+    },
+    saved.allowedSites
+  );
   shield.setEnabled(saved.shieldEnabled);
 
   hardenSession(
@@ -494,7 +541,8 @@ async function createBrowserWindow(): Promise<void> {
     shield,
     getContentRect,
     pushState,
-    (closedId) => resources?.clearSavedForTab(closedId)
+    (closedId) => resources?.clearSavedForTab(closedId),
+    (url, title) => library?.recordVisit(url, title)
   );
 
   resources = new ResourceMonitor(
@@ -515,11 +563,29 @@ async function createBrowserWindow(): Promise<void> {
     pushState
   );
 
+  mcpBridge = new McpBridgeServer({
+    ensureAgentTab: () => {
+      const tabId = tabManager!.create(undefined, 'agent');
+      const wc = tabManager!.getWebContents(tabId)!;
+      return { tabId, wc };
+    },
+    getActiveAgentTab: () => tabManager?.getActiveAgentTab() ?? null,
+    listTabsSummary: () =>
+      tabManager?.getState().tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, mode: t.mode })) ?? [],
+  });
+  await mcpBridge.start();
+
   tabManager.setResourceSummaryProvider(() => resources!.getSummary());
-  tabManager.setExtraStateProvider(() => ({
-    hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
-    agent: agent!.getState(),
-  }));
+  tabManager.setExtraStateProvider(() => {
+    const lib = library?.getData() ?? { bookmarks: [], history: [] };
+    return {
+      hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
+      agents: agent!.getDashboardState(),
+      bookmarks: lib.bookmarks,
+      history: lib.history,
+      mcpPort: mcpBridge?.getPort() ?? null,
+    };
+  });
 
   layout();
   await shellView.webContents.loadFile(shellHtmlPath);
@@ -534,7 +600,8 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  agent?.stop();
+  agent?.stopAll();
   resources?.stop();
+  mcpBridge?.stop();
   if (process.platform !== 'darwin') app.quit();
 });

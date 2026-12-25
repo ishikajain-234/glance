@@ -1,7 +1,16 @@
 import { pathToFileURL } from 'node:url';
 import { BaseWindow, session, WebContents, WebContentsView } from 'electron';
-import { AgentState, BrowserState, ResourceSummary, TabInfo, TabMode } from '../shared/types';
-import { SearchEngine, searchOrigin, toUrl } from '../shared/url';
+import {
+  AgentDashboardState,
+  BookmarkEntry,
+  BrowserState,
+  HistoryEntry,
+  ResourceSummary,
+  TabInfo,
+  TabMode,
+  WorkspaceName,
+} from '../shared/types';
+import { isSafeWebUrl, SearchEngine, searchOrigin, toUrl } from '../shared/url';
 import type { PrivacyShield } from './privacy';
 import type { SleepCandidate } from './resources';
 import { hardenSession, webTabPreferences } from './security';
@@ -9,6 +18,7 @@ import { hardenSession, webTabPreferences } from './security';
 interface ManagedTab {
   id: string;
   mode: TabMode;
+  workspace: WorkspaceName;
   partition: string;
   view: WebContentsView | null;
   savedUrl: string;
@@ -52,6 +62,7 @@ export class TabManager {
   private readonly preparedPartitions = new Set<string>();
   private readonly homeFileUrl: string;
   private activeTabId: string | null = null;
+  private activeWorkspace: WorkspaceName | 'All' = 'All';
   private searchEngine: SearchEngine;
   private counter = 0;
   private getResourcesSummary: () => ResourceSummary = () => ({
@@ -60,21 +71,18 @@ export class TabManager {
     sleepingCount: 0,
     sleepMinutes: 10,
   });
-  private getExtraState: () => { hasApiKey: boolean; agent: AgentState } = () => ({
+  private getExtraState: () => {
+    hasApiKey: boolean;
+    agents: AgentDashboardState;
+    bookmarks: BookmarkEntry[];
+    history: HistoryEntry[];
+    mcpPort: number | null;
+  } = () => ({
     hasApiKey: false,
-    agent: {
-      status: 'idle',
-      tabId: null,
-      goal: '',
-      step: 0,
-      maxSteps: 15,
-      tokens: 0,
-      model: 'gemini-4-hydrogen',
-      logs: [],
-      pendingApproval: null,
-      handoffReason: null,
-      finalAnswer: null,
-    },
+    agents: { runs: [], selectedRunId: null },
+    bookmarks: [],
+    history: [],
+    mcpPort: null,
   });
 
   constructor(
@@ -85,7 +93,8 @@ export class TabManager {
     private readonly shield: PrivacyShield,
     private readonly getContentRect: () => Electron.Rectangle,
     private readonly onChanged: () => void,
-    private readonly onTabClosed: (id: string) => void
+    private readonly onTabClosed: (id: string) => void,
+    private readonly onVisit?: (url: string, title: string) => void
   ) {
     this.homeFileUrl = pathToFileURL(homeHtmlPath).href;
     this.searchEngine = initialEngine;
@@ -95,8 +104,34 @@ export class TabManager {
     this.getResourcesSummary = fn;
   }
 
-  setExtraStateProvider(fn: () => { hasApiKey: boolean; agent: AgentState }): void {
+  setExtraStateProvider(
+    fn: () => {
+      hasApiKey: boolean;
+      agents: AgentDashboardState;
+      bookmarks: BookmarkEntry[];
+      history: HistoryEntry[];
+      mcpPort: number | null;
+    }
+  ): void {
     this.getExtraState = fn;
+  }
+
+  setWorkspaceFilter(ws: WorkspaceName | 'All'): void {
+    this.activeWorkspace = ws;
+    this.onChanged();
+  }
+
+  getActiveAgentTab(): { tabId: string; wc: WebContents } | null {
+    const active = this.activeTab();
+    if (active && active.mode === 'agent' && active.view && !active.view.webContents.isDestroyed()) {
+      return { tabId: active.id, wc: active.view.webContents };
+    }
+    for (const tab of this.tabs.values()) {
+      if (tab.mode === 'agent' && tab.view && !tab.view.webContents.isDestroyed()) {
+        return { tabId: tab.id, wc: tab.view.webContents };
+      }
+    }
+    return null;
   }
 
   getWebContents(id: string): WebContents | null {
@@ -115,9 +150,13 @@ export class TabManager {
     const id = `tab-${++this.counter}`;
     const partition = partitionForTab(id, mode);
 
+    const workspace: WorkspaceName =
+      this.activeWorkspace === 'All' ? 'Work' : this.activeWorkspace;
+
     const tab: ManagedTab = {
       id,
       mode,
+      workspace,
       partition,
       view: null,
       savedUrl: rawUrl && rawUrl.trim().length > 0 ? toUrl(rawUrl, this.searchEngine) : '',
@@ -311,6 +350,7 @@ export class TabManager {
           title: tab.savedTitle,
           url: tab.savedUrl,
           mode: tab.mode,
+          workspace: tab.workspace,
           canGoBack: false,
           canGoForward: false,
           isLoading: false,
@@ -333,6 +373,7 @@ export class TabManager {
           : wc.getTitle() || 'Loading…',
         url: isHome ? '' : rawUrl,
         mode: tab.mode,
+        workspace: tab.workspace,
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
         isLoading: wc.isLoading(),
@@ -342,15 +383,21 @@ export class TabManager {
       });
     }
     const extra = this.getExtraState();
+    const activeUrl = this.activeTab()?.view?.webContents.getURL();
     return {
       tabs,
       activeTabId: this.activeTabId,
+      activeWorkspace: this.activeWorkspace,
       searchEngine: this.searchEngine,
       shieldEnabled: this.shield.isEnabled(),
+      activeSiteAllowed: this.shield.isSiteAllowed(activeUrl),
       totalBlocked: this.shield.getTotalBlocked(),
       hasApiKey: extra.hasApiKey,
+      bookmarks: extra.bookmarks,
+      history: extra.history,
+      mcpPort: extra.mcpPort,
       resources: this.getResourcesSummary(),
-      agent: extra.agent,
+      agents: extra.agents,
     };
   }
 
@@ -376,6 +423,10 @@ export class TabManager {
       if (tab.loadStartedAt !== null) {
         tab.loadMs = Date.now() - tab.loadStartedAt;
         tab.loadStartedAt = null;
+      }
+      const visitedUrl = wc.getURL();
+      if (tab.mode === 'normal' && isSafeWebUrl(visitedUrl) && this.onVisit) {
+        this.onVisit(visitedUrl, wc.getTitle() || visitedUrl);
       }
       this.onChanged();
     });

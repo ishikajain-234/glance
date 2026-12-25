@@ -6,6 +6,7 @@ import type {
   TabMode,
   TranscribeResult,
   VoiceCommandResult,
+  WorkspaceName,
 } from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
@@ -25,6 +26,11 @@ contextBridge.exposeInMainWorld('glance', {
   setSearchEngine: (engine: SearchEngine): Promise<void> =>
     ipcRenderer.invoke('nav:set-engine', engine),
   toggleShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-shield'),
+  toggleSiteShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-site'),
+  setWorkspace: (workspace: WorkspaceName | 'All'): Promise<void> =>
+    ipcRenderer.invoke('tabs:set-workspace', workspace),
+  toggleBookmark: (): Promise<void> => ipcRenderer.invoke('library:toggle-bookmark'),
+  clearHistory: (): Promise<void> => ipcRenderer.invoke('library:clear-history'),
   setSleepMinutes: (minutes: number): Promise<void> =>
     ipcRenderer.invoke('resources:set-sleep', minutes),
   setSidebarOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-sidebar', open),
@@ -43,12 +49,14 @@ contextBridge.exposeInMainWorld('glance', {
     ipcRenderer.invoke('ai:summarize-transcript', transcript),
   runVoiceCommand: (wavBase64: string): Promise<VoiceCommandResult> =>
     ipcRenderer.invoke('voice:command', wavBase64),
-  agentStart: (goal: string, startUrl?: string): Promise<void> =>
+  agentStart: (goal: string, startUrl?: string): Promise<string> =>
     ipcRenderer.invoke('agent:start', { goal, startUrl }),
-  agentPause: (): Promise<void> => ipcRenderer.invoke('agent:pause'),
-  agentResume: (): Promise<void> => ipcRenderer.invoke('agent:resume'),
-  agentStop: (): Promise<void> => ipcRenderer.invoke('agent:stop'),
-  agentApprove: (allowed: boolean): Promise<void> => ipcRenderer.invoke('agent:approve', allowed),
+  agentSelect: (runId: string): Promise<void> => ipcRenderer.invoke('agent:select', runId),
+  agentPause: (runId?: string): Promise<void> => ipcRenderer.invoke('agent:pause', runId),
+  agentResume: (runId?: string): Promise<void> => ipcRenderer.invoke('agent:resume', runId),
+  agentStop: (runId?: string): Promise<void> => ipcRenderer.invoke('agent:stop', runId),
+  agentApprove: (allowed: boolean, runId?: string): Promise<void> =>
+    ipcRenderer.invoke('agent:approve', { allowed, runId }),
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('tabs:state'),
   onStateChange: (listener: (state: BrowserState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => listener(state);

@@ -55,15 +55,20 @@ export function isThirdPartyRequest(requestUrl: string, pageUrl: string | undefi
 export class PrivacyShield {
   private readonly trackers: Set<string>;
   private readonly attachedSessions = new WeakSet<Session>();
+  private readonly allowedSites = new Set<string>();
   private enabled = true;
   private totalBlocked = 0;
 
   constructor(
     trackerFilePath: string,
-    private readonly onBlocked: (webContentsId: number) => void
+    private readonly onBlocked: (webContentsId: number) => void,
+    initialAllowedSites: string[] = []
   ) {
     const raw = fs.readFileSync(trackerFilePath, 'utf8');
     this.trackers = parseTrackerList(raw);
+    for (const s of initialAllowedSites) {
+      if (s.trim()) this.allowedSites.add(s.trim().toLowerCase());
+    }
   }
 
   isEnabled(): boolean {
@@ -72,6 +77,36 @@ export class PrivacyShield {
 
   setEnabled(value: boolean): void {
     this.enabled = value;
+  }
+
+  getAllowedSites(): string[] {
+    return Array.from(this.allowedSites);
+  }
+
+  isSiteAllowed(pageUrl: string | undefined): boolean {
+    if (!pageUrl) return false;
+    try {
+      const host = new URL(pageUrl).hostname.toLowerCase();
+      return this.allowedSites.has(host);
+    } catch {
+      return false;
+    }
+  }
+
+  toggleSiteAllowed(pageUrl: string | undefined): boolean {
+    if (!pageUrl) return false;
+    try {
+      const host = new URL(pageUrl).hostname.toLowerCase();
+      if (!host) return false;
+      if (this.allowedSites.has(host)) {
+        this.allowedSites.delete(host);
+        return false;
+      }
+      this.allowedSites.add(host);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   getTotalBlocked(): number {
@@ -102,6 +137,12 @@ export class PrivacyShield {
 
       const wcId = details.webContentsId ?? -1;
       const pageUrl = wcId > 0 ? getPageUrlByWcId(wcId) : details.referrer;
+
+      // Respect per-site shield override
+      if (this.isSiteAllowed(pageUrl)) {
+        callback({});
+        return;
+      }
 
       if (isThirdPartyRequest(details.url, pageUrl) && isTrackerDomain(reqHost, this.trackers)) {
         this.totalBlocked += 1;

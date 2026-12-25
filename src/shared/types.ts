@@ -6,12 +6,14 @@
 import type { SearchEngine } from './url';
 
 export type TabMode = 'normal' | 'private' | 'agent';
+export type WorkspaceName = 'Work' | 'Study' | 'Personal';
 
 export interface TabInfo {
   id: string;
   title: string;
   url: string;
   mode: TabMode;
+  workspace: WorkspaceName;
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
@@ -55,9 +57,10 @@ export type AgentStatus =
   | 'stopped'
   | 'error';
 
-export interface AgentState {
+export interface AgentRunState {
+  id: string;
   status: AgentStatus;
-  tabId: string | null;
+  tabId: string;
   goal: string;
   step: number;
   maxSteps: number;
@@ -67,6 +70,11 @@ export interface AgentState {
   pendingApproval: string | null;
   handoffReason: string | null;
   finalAnswer: string | null;
+}
+
+export interface AgentDashboardState {
+  runs: AgentRunState[];
+  selectedRunId: string | null;
 }
 
 export interface TranscribeResult {
@@ -82,13 +90,30 @@ export interface VoiceCommandResult {
   tokens: number;
 }
 
+export interface BookmarkEntry {
+  url: string;
+  title: string;
+  addedAt: number;
+}
+
+export interface HistoryEntry {
+  url: string;
+  title: string;
+  visitedAt: number;
+}
+
 export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
+  activeWorkspace: WorkspaceName | 'All';
   searchEngine: SearchEngine;
   shieldEnabled: boolean;
+  activeSiteAllowed: boolean;
   totalBlocked: number;
   hasApiKey: boolean;
+  bookmarks: BookmarkEntry[];
+  history: HistoryEntry[];
+  mcpPort: number | null;
   resources: ResourceSummary;
-  agent: AgentState;
+  agents: AgentDashboardState;
 }

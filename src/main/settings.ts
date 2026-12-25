@@ -7,6 +7,7 @@ export interface GlanceSettings {
   searchEngine: SearchEngine;
   shieldEnabled: boolean;
   sleepMinutes: number;
+  allowedSites: string[];
   encryptedApiKey?: string;
 }
 
@@ -14,6 +15,7 @@ const DEFAULT_SETTINGS: GlanceSettings = {
   searchEngine: 'brave',
   shieldEnabled: true,
   sleepMinutes: 10,
+  allowedSites: [],
 };
 
 export class SettingsStore {
@@ -31,11 +33,14 @@ export class SettingsStore {
       searchEngine: this.data.searchEngine,
       shieldEnabled: this.data.shieldEnabled,
       sleepMinutes: this.data.sleepMinutes,
+      allowedSites: [...this.data.allowedSites],
       hasApiKey: this.getApiKey().length > 0,
     };
   }
 
-  update(patch: Partial<Pick<GlanceSettings, 'searchEngine' | 'shieldEnabled' | 'sleepMinutes'>>): void {
+  update(
+    patch: Partial<Pick<GlanceSettings, 'searchEngine' | 'shieldEnabled' | 'sleepMinutes' | 'allowedSites'>>
+  ): void {
     this.data = { ...this.data, ...patch };
     this.saveToDisk();
   }
@@ -82,6 +87,7 @@ export class SettingsStore {
         searchEngine: parsed.searchEngine ?? DEFAULT_SETTINGS.searchEngine,
         shieldEnabled: parsed.shieldEnabled ?? DEFAULT_SETTINGS.shieldEnabled,
         sleepMinutes: typeof parsed.sleepMinutes === 'number' ? parsed.sleepMinutes : DEFAULT_SETTINGS.sleepMinutes,
+        allowedSites: Array.isArray(parsed.allowedSites) ? parsed.allowedSites : [],
         encryptedApiKey: parsed.encryptedApiKey,
       };
     } catch {
