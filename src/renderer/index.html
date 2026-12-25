@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Glance</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <div class="nav-buttons">
+        <button id="back-btn" type="button" title="Back" disabled>←</button>
+        <button id="fwd-btn" type="button" title="Forward" disabled>→</button>
+        <button id="reload-btn" type="button" title="Reload">⟳</button>
+      </div>
+      <form id="url-form" class="url-form">
+        <input
+          id="url-input"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search DuckDuckGo or enter a URL"
+        />
+      </form>
+      <span id="status-badge" class="badge">🛡 Sandboxed</span>
+    </header>
+    <script type="module" src="../../dist/renderer/ui.js"></script>
+  </body>
+</html>
