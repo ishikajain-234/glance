@@ -17,7 +17,7 @@ const INITIAL_URL = 'https://duckduckgo.com/';
 // Must run before app is ready so Chromium sandboxes all renderer processes.
 enableGlobalSecurity(app);
 
-const shellHtmlPath = path.resolve(__dirname, '../../src/renderer/index.html');
+const shellHtmlPath = path.join(app.getAppPath(), 'src/renderer/index.html');
 const shellUrl = pathToFileURL(shellHtmlPath).href;
 const preloadPath = path.resolve(__dirname, '../preload/preload.js');
 
