@@ -95,7 +95,7 @@ export function hardenSession(ses: Session, isShellSession: boolean): void {
 export function installWebContentsGuards(
   app: App,
   shellUrl: string,
-  onPopupUrl: (url: string) => void
+  onPopupUrl: (url: string, sourceWebContentsId: number) => void
 ): void {
   app.on('web-contents-created', (_event, contents) => {
     // Disallow legacy <webview> embedding
@@ -123,7 +123,7 @@ export function installWebContentsGuards(
     // Never allow websites to open unmanaged Electron windows; route safe links internally
     contents.setWindowOpenHandler(({ url }) => {
       if (isSafeWebUrl(url)) {
-        onPopupUrl(url);
+        onPopupUrl(url, contents.id);
       }
       return { action: 'deny' };
     });

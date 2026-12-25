@@ -1,18 +1,17 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BaseWindow, ipcMain, session, WebContentsView } from 'electron';
-import { toUrl } from '../shared/url';
+import { app, BaseWindow, ipcMain, Menu, session, WebContentsView } from 'electron';
+import { TabMode } from '../shared/types';
 import {
   assertTrustedIpc,
   enableGlobalSecurity,
   hardenSession,
   installWebContentsGuards,
   shellPreferences,
-  webTabPreferences,
 } from './security';
+import { TabManager } from './tabs';
 
-const TOOLBAR_HEIGHT = 52;
-const INITIAL_URL = 'https://duckduckgo.com/';
+const CHROME_HEIGHT = 86; // 34px tab strip + 52px navigation bar
 
 // Must run before app is ready so Chromium sandboxes all renderer processes.
 enableGlobalSecurity(app);
@@ -23,76 +22,146 @@ const preloadPath = path.resolve(__dirname, '../preload/preload.js');
 
 let mainWindow: BaseWindow | null = null;
 let shellView: WebContentsView | null = null;
-let pageView: WebContentsView | null = null;
+let tabManager: TabManager | null = null;
 
-function getNavState() {
-  const wc = pageView?.webContents;
+function getContentRect(): Electron.Rectangle {
+  if (!mainWindow) return { x: 0, y: CHROME_HEIGHT, width: 1280, height: 734 };
+  const { width, height } = mainWindow.getContentBounds();
   return {
-    url: wc?.getURL() || INITIAL_URL,
-    title: wc?.getTitle() || 'Glance',
-    canGoBack: wc ? wc.navigationHistory.canGoBack() : false,
-    canGoForward: wc ? wc.navigationHistory.canGoForward() : false,
-    isLoading: wc ? wc.isLoading() : false,
+    x: 0,
+    y: CHROME_HEIGHT,
+    width,
+    height: Math.max(0, height - CHROME_HEIGHT),
   };
 }
 
-function pushNavState(): void {
-  if (!shellView || shellView.webContents.isDestroyed()) return;
-  shellView.webContents.send('nav:updated', getNavState());
+function pushState(): void {
+  if (!shellView || shellView.webContents.isDestroyed() || !tabManager) return;
+  shellView.webContents.send('tabs:updated', tabManager.getState());
 }
 
 function layout(): void {
-  if (!mainWindow || !shellView || !pageView) return;
-  const { width, height } = mainWindow.getContentBounds();
-  shellView.setBounds({ x: 0, y: 0, width, height: TOOLBAR_HEIGHT });
-  pageView.setBounds({
-    x: 0,
-    y: TOOLBAR_HEIGHT,
-    width,
-    height: Math.max(0, height - TOOLBAR_HEIGHT),
-  });
+  if (!mainWindow || !shellView) return;
+  const { width } = mainWindow.getContentBounds();
+  shellView.setBounds({ x: 0, y: 0, width, height: CHROME_HEIGHT });
+  tabManager?.layout();
+}
+
+function isTabMode(val: unknown): val is TabMode {
+  return val === 'normal' || val === 'private';
 }
 
 function registerIpc(): void {
+  ipcMain.handle('tabs:create', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const mode: TabMode = isTabMode(obj.mode) ? obj.mode : 'normal';
+    const url = typeof obj.url === 'string' ? obj.url : undefined;
+    return tabManager?.create(url, mode) ?? '';
+  });
+
+  ipcMain.handle('tabs:activate', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof id !== 'string') throw new Error('Expected tab id string');
+    tabManager?.activate(id);
+  });
+
+  ipcMain.handle('tabs:close', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof id !== 'string') throw new Error('Expected tab id string');
+    tabManager?.close(id);
+  });
+
   ipcMain.handle('nav:go', (event, rawInput: unknown) => {
     assertTrustedIpc(event, shellUrl);
     if (typeof rawInput !== 'string') throw new Error('Expected string URL or query');
-    const url = toUrl(rawInput);
-    void pageView?.webContents.loadURL(url);
+    tabManager?.navigate(rawInput);
   });
 
   ipcMain.handle('nav:back', (event) => {
     assertTrustedIpc(event, shellUrl);
-    if (pageView?.webContents.navigationHistory.canGoBack()) {
-      pageView.webContents.navigationHistory.goBack();
-    }
+    tabManager?.back();
   });
 
   ipcMain.handle('nav:forward', (event) => {
     assertTrustedIpc(event, shellUrl);
-    if (pageView?.webContents.navigationHistory.canGoForward()) {
-      pageView.webContents.navigationHistory.goForward();
-    }
+    tabManager?.forward();
   });
 
   ipcMain.handle('nav:reload', (event) => {
     assertTrustedIpc(event, shellUrl);
-    pageView?.webContents.reload();
+    tabManager?.reload();
   });
 
-  ipcMain.handle('nav:state', (event) => {
+  ipcMain.handle('tabs:state', (event) => {
     assertTrustedIpc(event, shellUrl);
-    return getNavState();
+    return tabManager?.getState() ?? { tabs: [], activeTabId: null };
   });
 }
 
-async function createBrowserWindow(): Promise<void> {
-  // Harden both the default shell session and our persistent browsing partition.
-  hardenSession(session.defaultSession, true);
-  hardenSession(session.fromPartition('persist:main'), false);
+function installMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'New Tab',
+          accelerator: 'CmdOrCtrl+T',
+          click: () => tabManager?.create(undefined, 'normal'),
+        },
+        {
+          label: 'New Private Tab',
+          accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => tabManager?.create(undefined, 'private'),
+        },
+        {
+          label: 'Close Tab',
+          accelerator: 'CmdOrCtrl+W',
+          click: () => {
+            const activeId = tabManager?.getActiveTabId();
+            if (activeId) tabManager?.close(activeId);
+          },
+        },
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'Navigation',
+      submenu: [
+        {
+          label: 'Focus Address Bar',
+          accelerator: 'CmdOrCtrl+L',
+          click: () => shellView?.webContents.send('ui:focus-url'),
+        },
+        {
+          label: 'Reload Tab',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => tabManager?.reload(),
+        },
+        {
+          label: 'Back',
+          accelerator: 'CmdOrCtrl+[',
+          click: () => tabManager?.back(),
+        },
+        {
+          label: 'Forward',
+          accelerator: 'CmdOrCtrl+]',
+          click: () => tabManager?.forward(),
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
-  installWebContentsGuards(app, shellUrl, (popupUrl) => {
-    void pageView?.webContents.loadURL(popupUrl);
+async function createBrowserWindow(): Promise<void> {
+  hardenSession(session.defaultSession, true);
+
+  installWebContentsGuards(app, shellUrl, (popupUrl, sourceWcId) => {
+    // Inherit tab mode so popups inside a Private Tab never leak into normal storage
+    const mode = tabManager?.findModeByWebContentsId(sourceWcId) ?? 'normal';
+    tabManager?.create(popupUrl, mode);
   });
 
   mainWindow = new BaseWindow({
@@ -104,26 +173,19 @@ async function createBrowserWindow(): Promise<void> {
   });
 
   shellView = new WebContentsView({ webPreferences: shellPreferences(preloadPath) });
-  pageView = new WebContentsView({ webPreferences: webTabPreferences('persist:main') });
-
   mainWindow.contentView.addChildView(shellView);
-  mainWindow.contentView.addChildView(pageView);
   mainWindow.on('resize', layout);
+
+  tabManager = new TabManager(mainWindow, getContentRect, pushState);
   layout();
 
-  const wc = pageView.webContents;
-  wc.on('did-navigate', pushNavState);
-  wc.on('did-navigate-in-page', pushNavState);
-  wc.on('page-title-updated', pushNavState);
-  wc.on('did-start-loading', pushNavState);
-  wc.on('did-stop-loading', pushNavState);
-
   await shellView.webContents.loadFile(shellHtmlPath);
-  void pageView.webContents.loadURL(INITIAL_URL);
+  tabManager.create(undefined, 'normal');
 }
 
 app.whenReady().then(async () => {
   registerIpc();
+  installMenu();
   await createBrowserWindow();
 });
 

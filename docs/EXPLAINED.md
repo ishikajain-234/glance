@@ -42,3 +42,28 @@ This document grows after every milestone so you understand **every file and lin
   - `shellView` occupies the top `52px` (`TOOLBAR_HEIGHT`).
   - `pageView` occupies `(0, 52, width, height - 52)` using the `persist:main` partition.
 - Listens to `resize` to recompute bounds, and forwards navigation events (`did-navigate`, `page-title-updated`, `did-start-loading`, `did-stop-loading`) to the UI.
+
+---
+
+## Day 2 (Feature 3): Multi-Tab Management & Private Tabs
+
+### 1. `src/shared/types.ts`
+- Defines `TabMode = 'normal' | 'private' | 'agent'`, `TabInfo`, and `BrowserState`. Because both `main` and `renderer` import this file, TypeScript guarantees they agree on the IPC state shape.
+
+### 2. `src/main/tabs.ts`
+- **`partitionForTab(id, mode)`**:
+  - `'normal'` uses `'persist:main'` (the `persist:` prefix tells Chromium to save cookies/cache to disk).
+  - `'private'` uses `'private-<id>'` (**no** `persist:` prefix, so Chromium holds cookies, storage, and cache in RAM only and discards them when the tab closes).
+  - `'agent'` reserves `'agent-<id>'` so future AI agents never touch your personal logins.
+- **`nextActiveTabId(order, closedId, currentActiveId)`**: Pure function choosing which tab to focus after closing one (next right tab, else previous left tab, else `null` which triggers a fresh New Tab).
+- **`TabManager`**:
+  - Keeps one `WebContentsView` per tab, but only attaches the **active** tab's view to `BaseWindow.contentView` (`removeChildView` when switching away, `addChildView` when activating).
+  - Why? Removing a view from the window stops it from intercepting clicks or bleeding through, **without** destroying the underlying page process or losing scroll/form state.
+  - When a tab is actually closed, `tab.view.webContents.close()` shuts down its renderer process.
+
+### 3. Privacy detail on popups (`src/main/main.ts` + `src/main/security.ts`)
+- When a page triggers `window.open(...)`, `installWebContentsGuards` passes `contents.id` so `TabManager.findModeByWebContentsId(sourceWcId)` checks if the popup came from a Private Tab. If so, the new tab also opens in `private` mode — preventing a classic privacy leak where `target="_blank"` escapes incognito into normal storage.
+
+### 4. Keyboard shortcuts (`installMenu` in `src/main/main.ts`)
+- Because focus can sit inside the web page (`WebContentsView`) instead of the top toolbar, global shortcuts like `Cmd+T`, `Cmd+Shift+N`, `Cmd+W`, `Cmd+L`, and `Cmd+R` live in the Electron `Menu` accelerators so they work regardless of which view has keyboard focus.
+

@@ -6,11 +6,106 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 52px;
+  height: 86px;
   overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
   background: #14161a;
   color: #e6e9ef;
+}
+
+.tabstrip {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 4px 8px 0;
+  gap: 6px;
+  background: #0d0f12;
+  border-bottom: 1px solid #22262e;
+}
+
+.tab-list {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 210px;
+  min-width: 90px;
+  height: 29px;
+  padding: 0 8px;
+  border-radius: 7px 7px 0 0;
+  background: #171a20;
+  color: #9ba3b4;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+}
+
+.tab:hover {
+  background: #1e222a;
+}
+
+.tab.active {
+  background: #14161a;
+  color: #f3f5f8;
+  border-color: #262a33;
+}
+
+.tab.private.active {
+  background: #1d1829;
+  border-color: #46356b;
+  color: #e9ddff;
+}
+
+.tab-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 13px;
+  border-radius: 4px;
+}
+
+.tab-close:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.tab-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.tab-actions button {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid #262a33;
+  border-radius: 6px;
+  background: #181b21;
+  color: #d6dbe5;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tab-actions button:hover {
+  background: #252932;
 }
 
 .toolbar {
@@ -75,4 +170,10 @@ body {
   color: #7ee2b8;
   border: 1px solid #284737;
   white-space: nowrap;
+}
+
+.badge.private {
+  background: #251b38;
+  color: #d6b8ff;
+  border-color: #523b80;
 }

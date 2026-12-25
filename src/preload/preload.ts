@@ -1,26 +1,28 @@
 import { contextBridge, ipcRenderer } from 'electron';
-
-export interface NavState {
-  url: string;
-  title: string;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  isLoading: boolean;
-}
+import type { BrowserState, TabMode } from '../shared/types';
 
 /**
  * Exposes a minimal, strictly typed API to the UI shell via contextBridge.
  * Web pages never receive this preload script.
  */
 contextBridge.exposeInMainWorld('glance', {
+  createTab: (mode: TabMode = 'normal', url?: string): Promise<string> =>
+    ipcRenderer.invoke('tabs:create', { mode, url }),
+  activateTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:activate', id),
+  closeTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:close', id),
   navigate: (input: string): Promise<void> => ipcRenderer.invoke('nav:go', input),
   back: (): Promise<void> => ipcRenderer.invoke('nav:back'),
   forward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),
   reload: (): Promise<void> => ipcRenderer.invoke('nav:reload'),
-  getState: (): Promise<NavState> => ipcRenderer.invoke('nav:state'),
-  onStateChange: (listener: (state: NavState) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, state: NavState) => listener(state);
-    ipcRenderer.on('nav:updated', handler);
-    return () => ipcRenderer.removeListener('nav:updated', handler);
+  getState: (): Promise<BrowserState> => ipcRenderer.invoke('tabs:state'),
+  onStateChange: (listener: (state: BrowserState) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => listener(state);
+    ipcRenderer.on('tabs:updated', handler);
+    return () => ipcRenderer.removeListener('tabs:updated', handler);
+  },
+  onFocusAddressBar: (listener: () => void): (() => void) => {
+    const handler = () => listener();
+    ipcRenderer.on('ui:focus-url', handler);
+    return () => ipcRenderer.removeListener('ui:focus-url', handler);
   },
 });
