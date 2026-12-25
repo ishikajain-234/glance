@@ -8,45 +8,80 @@
   </head>
   <body>
     <div class="shell">
-      <div class="top-chrome">
-        <nav class="tabstrip" aria-label="Browser tabs">
-          <div id="tab-list" class="tab-list"></div>
-          <div class="tab-actions">
-            <button id="new-tab-btn" type="button" title="New Tab (Cmd+T)">+</button>
-            <button id="new-private-btn" type="button" title="New Private Tab (Cmd+Shift+N)">+🕶</button>
+      <header class="titlebar">
+        <div class="titlebar-left">
+          <button id="sidebar-toggle-btn" type="button" class="icon-btn" title="Toggle Sidebar (Cmd+S)">
+            ◧
+          </button>
+          <div class="brand-pill">
+            <svg class="glance-logo" viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <linearGradient id="g-grad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#76a9ff" />
+                  <stop offset="100%" stop-color="#58e3c7" />
+                </linearGradient>
+              </defs>
+              <path
+                fill="none"
+                stroke="url(#g-grad)"
+                stroke-width="2.1"
+                stroke-linecap="round"
+                d="M3 12c2.4-4.2 5.4-6.3 9-6.3s6.6 2.1 9 6.3c-2.4 4.2-5.4 6.3-9 6.3S5.4 16.2 3 12Z"
+              />
+              <circle cx="12" cy="12" r="3.1" fill="url(#g-grad)" />
+            </svg>
+            <span>Glance</span>
           </div>
-        </nav>
-        <header class="toolbar">
-          <div class="nav-buttons">
-            <button id="back-btn" type="button" title="Back" disabled>←</button>
-            <button id="fwd-btn" type="button" title="Forward" disabled>→</button>
-            <button id="reload-btn" type="button" title="Reload">⟳</button>
-          </div>
-          <form id="url-form" class="url-form">
-            <input
-              id="url-input"
-              type="text"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="Search or enter a URL"
-            />
-          </form>
-          <select id="engine-select" class="engine-select" title="Search engine">
-            <option value="brave">Brave</option>
-            <option value="duckduckgo">DDG</option>
-            <option value="google">Google</option>
-          </select>
+        </div>
+
+        <div id="titlebar-url-hint" class="titlebar-center"></div>
+
+        <div class="titlebar-right">
           <button id="shield-btn" type="button" class="badge" title="Toggle ad/tracker shield">
             🛡 0
           </button>
           <button id="ai-toggle-btn" type="button" class="ai-btn" title="Toggle AI Side Panel (Cmd+J)">
             ✨ AI
           </button>
-        </header>
-      </div>
+        </div>
+      </header>
 
       <div class="workspace-row">
-        <div class="workspace-spacer"></div>
+        <aside id="left-sidebar" class="left-sidebar" aria-label="Sidebar">
+          <div class="sidebar-nav">
+            <button id="back-btn" type="button" title="Back" disabled>←</button>
+            <button id="fwd-btn" type="button" title="Forward" disabled>→</button>
+            <button id="reload-btn" type="button" title="Reload">⟳</button>
+            <select id="engine-select" class="engine-select" title="Default search engine">
+              <option value="brave">Brave</option>
+              <option value="duckduckgo">DDG</option>
+              <option value="google">Google</option>
+            </select>
+          </div>
+
+          <form id="url-form" class="url-form">
+            <input
+              id="url-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search or URL… (⌘L)"
+            />
+          </form>
+
+          <div class="new-tab-row">
+            <button id="new-tab-btn" type="button" class="sidebar-action">+ New Tab</button>
+            <button id="new-private-btn" type="button" class="sidebar-action private" title="Private Tab (Cmd+Shift+N)">
+              + 🕶
+            </button>
+          </div>
+
+          <div class="section-label">TABS</div>
+          <div id="tab-list" class="tab-list"></div>
+        </aside>
+
+        <div class="viewport-frame"></div>
+
         <aside id="side-panel" class="side-panel hidden" aria-label="AI Side Panel">
           <div class="panel-tabs">
             <button type="button" class="panel-tab active" data-panel="ask">Ask</button>
@@ -55,9 +90,13 @@
             <button type="button" class="panel-tab" data-panel="key">Key</button>
           </div>
 
-          <!-- Ask / Summarize -->
+          <div id="missing-key-banner" class="card warn hidden">
+            <span>No Gemini API key configured. Multi-step AI features need one (simple <code>open gmail</code> commands work free).</span>
+            <button id="goto-key-btn" type="button" class="primary">Add API Key →</button>
+          </div>
+
           <section id="pane-ask" class="pane">
-            <div class="pane-note">Model orchestrator: <code>gemini-3.5-flash-lite</code> · PII redacted</div>
+            <div class="pane-note">Model: <code>gemini-3.5-flash-lite</code> · PII redacted</div>
             <div class="row-actions">
               <button id="preview-btn" type="button">Preview payload</button>
               <button id="summarize-btn" type="button" class="primary">Summarize page</button>
@@ -70,9 +109,8 @@
             <div id="ask-output" class="output"></div>
           </section>
 
-          <!-- Multi-tab Research -->
           <section id="pane-research" class="pane hidden">
-            <div class="pane-note">Model orchestrator: <code>gemini-4-neon</code> · cross-tab synthesis</div>
+            <div class="pane-note">Model: <code>gemini-4-neon</code> · cross-tab synthesis</div>
             <div id="research-tab-list" class="check-list"></div>
             <form id="research-form" class="stack">
               <textarea id="research-input" rows="3" placeholder="Compare or synthesize selected tabs…"></textarea>
@@ -81,12 +119,11 @@
             <div id="research-output" class="output"></div>
           </section>
 
-          <!-- Controlled AI Agent -->
           <section id="pane-agent" class="pane hidden">
-            <div class="pane-note">Model orchestrator: <code>gemini-4-hydrogen</code> · isolated 🤖 partition</div>
+            <div class="pane-note">Model: <code>gemini-4-hydrogen</code> · isolated 🤖 partition</div>
             <form id="agent-form" class="stack">
               <input id="agent-url-input" type="text" placeholder="Optional start URL (e.g. https://books.toscrape.com)" />
-              <textarea id="agent-goal-input" rows="3" placeholder="Goal for the agent…"></textarea>
+              <textarea id="agent-goal-input" rows="3" placeholder="e.g. open gmail, or find the cheapest book on books.toscrape.com…"></textarea>
               <div class="row-actions">
                 <button id="agent-start-btn" type="submit" class="primary">Start</button>
                 <button id="agent-pause-btn" type="button">Pause</button>
@@ -109,11 +146,10 @@
             <pre id="agent-logs" class="logs"></pre>
           </section>
 
-          <!-- API Key / Privacy Settings -->
           <section id="pane-key" class="pane hidden">
-            <div class="pane-note">Stored encrypted in macOS Keychain via <code>safeStorage</code> (<code>store: false</code> on API calls).</div>
+            <div class="pane-note">Encrypted in macOS Keychain via <code>safeStorage</code> (<code>store: false</code> on API calls).</div>
             <form id="key-form" class="stack">
-              <input id="key-input" type="password" placeholder="Paste Gemini API key…" />
+              <input id="key-input" type="password" placeholder="Paste Gemini API key (AIza…)…" />
               <label class="checkbox-row">
                 <input id="key-persist" type="checkbox" checked />
                 Save encrypted in macOS Keychain (uncheck for RAM-only)
@@ -126,7 +162,7 @@
       </div>
 
       <footer class="statusbar">
-        <span id="status-privacy">🛡 Total blocked: 0</span>
+        <span id="status-privacy">🛡 Blocked: 0</span>
         <span id="status-load">⚡ —</span>
         <span id="status-ram">RAM: —</span>
         <label class="sleep-control">

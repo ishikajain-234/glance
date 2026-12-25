@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('glance', {
   toggleShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-shield'),
   setSleepMinutes: (minutes: number): Promise<void> =>
     ipcRenderer.invoke('resources:set-sleep', minutes),
+  setSidebarOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-sidebar', open),
   setPanelOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-panel', open),
   saveApiKey: (apiKey: string, persist: boolean): Promise<void> =>
     ipcRenderer.invoke('settings:set-api-key', { apiKey, persist }),
@@ -49,5 +50,10 @@ contextBridge.exposeInMainWorld('glance', {
     const handler = () => listener();
     ipcRenderer.on('ui:toggle-panel', handler);
     return () => ipcRenderer.removeListener('ui:toggle-panel', handler);
+  },
+  onToggleSidebar: (listener: () => void): (() => void) => {
+    const handler = () => listener();
+    ipcRenderer.on('ui:toggle-sidebar', handler);
+    return () => ipcRenderer.removeListener('ui:toggle-sidebar', handler);
   },
 });

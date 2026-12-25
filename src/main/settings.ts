@@ -62,14 +62,16 @@ export class SettingsStore {
 
   getApiKey(): string {
     if (this.sessionApiKey) return this.sessionApiKey;
-    if (!this.data.encryptedApiKey || !safeStorage.isEncryptionAvailable()) return '';
-    try {
-      const buf = Buffer.from(this.data.encryptedApiKey, 'base64');
-      this.sessionApiKey = safeStorage.decryptString(buf);
-      return this.sessionApiKey;
-    } catch {
-      return '';
+    if (this.data.encryptedApiKey && safeStorage.isEncryptionAvailable()) {
+      try {
+        const buf = Buffer.from(this.data.encryptedApiKey, 'base64');
+        this.sessionApiKey = safeStorage.decryptString(buf);
+        return this.sessionApiKey;
+      } catch {
+        // Fall through to env fallback
+      }
     }
+    return (process.env.GEMINI_API_KEY || '').trim();
   }
 
   private loadFromDisk(): GlanceSettings {

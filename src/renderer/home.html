@@ -13,9 +13,25 @@
   <body>
     <main class="home">
       <div class="brand">
-        <span class="logo">◎</span>
+        <svg class="glance-hero-logo" viewBox="0 0 48 48" aria-hidden="true">
+          <defs>
+            <linearGradient id="gh-grad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#76a9ff" />
+              <stop offset="100%" stop-color="#58e3c7" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="44" height="44" rx="14" fill="rgba(118,169,255,0.10)" stroke="rgba(118,169,255,0.28)" />
+          <path
+            fill="none"
+            stroke="url(#gh-grad)"
+            stroke-width="2.8"
+            stroke-linecap="round"
+            d="M9 24c4.2-7 9.2-10.5 15-10.5S34.8 17 39 24c-4.2 7-9.2 10.5-15 10.5S13.2 31 9 24Z"
+          />
+          <circle cx="24" cy="24" r="5.2" fill="url(#gh-grad)" />
+        </svg>
         <h1>Glance</h1>
-        <p id="mode-note" class="subtitle">Private, sandboxed browsing — AI ready</p>
+        <p id="mode-note" class="subtitle">Private, sandboxed browsing with human-controlled AI</p>
       </div>
       <form id="home-search-form" class="search-box">
         <input
@@ -23,14 +39,15 @@
           type="text"
           autofocus
           autocomplete="off"
-          placeholder="Search the web or enter a URL…"
+          placeholder="Search or enter a URL…"
         />
-        <button type="submit">Go</button>
+        <button type="submit">Search</button>
       </form>
       <div class="hints">
         <span><kbd>⌘T</kbd> New tab</span>
-        <span><kbd>⌘⇧N</kbd> Private tab</span>
-        <span><kbd>⌘L</kbd> Address bar</span>
+        <span><kbd>⌘⇧N</kbd> Private</span>
+        <span><kbd>⌘S</kbd> Sidebar</span>
+        <span><kbd>⌘J</kbd> AI panel</span>
       </div>
     </main>
     <script type="module" src="../../dist/renderer/home.js"></script>

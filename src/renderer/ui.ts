@@ -75,6 +75,7 @@ interface GlanceBridge {
   setSearchEngine(engine: SearchEngine): Promise<void>;
   toggleShield(): Promise<void>;
   setSleepMinutes(minutes: number): Promise<void>;
+  setSidebarOpen(open: boolean): Promise<void>;
   setPanelOpen(open: boolean): Promise<void>;
   saveApiKey(apiKey: string, persist: boolean): Promise<void>;
   previewPage(): Promise<ConsentPreview>;
@@ -89,6 +90,7 @@ interface GlanceBridge {
   onStateChange(listener: (state: BrowserState) => void): () => void;
   onFocusAddressBar(listener: () => void): () => void;
   onTogglePanel(listener: () => void): () => void;
+  onToggleSidebar(listener: () => void): () => void;
 }
 
 declare global {
@@ -99,6 +101,9 @@ declare global {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+const sidebarToggleBtn = $<HTMLButtonElement>('sidebar-toggle-btn');
+const leftSidebar = $<HTMLElement>('left-sidebar');
+const titlebarUrlHint = $<HTMLDivElement>('titlebar-url-hint');
 const tabList = $<HTMLDivElement>('tab-list');
 const newTabBtn = $<HTMLButtonElement>('new-tab-btn');
 const newPrivateBtn = $<HTMLButtonElement>('new-private-btn');
@@ -111,6 +116,8 @@ const engineSelect = $<HTMLSelectElement>('engine-select');
 const shieldBtn = $<HTMLButtonElement>('shield-btn');
 const aiToggleBtn = $<HTMLButtonElement>('ai-toggle-btn');
 const sidePanel = $<HTMLElement>('side-panel');
+const missingKeyBanner = $<HTMLDivElement>('missing-key-banner');
+const gotoKeyBtn = $<HTMLButtonElement>('goto-key-btn');
 
 const previewBtn = $<HTMLButtonElement>('preview-btn');
 const summarizeBtn = $<HTMLButtonElement>('summarize-btn');
@@ -151,8 +158,29 @@ const statusLoad = $<HTMLSpanElement>('status-load');
 const statusRam = $<HTMLSpanElement>('status-ram');
 const sleepSelect = $<HTMLSelectElement>('sleep-select');
 
+let sidebarOpen = true;
 let panelOpen = false;
+let activePane = 'ask';
 let latestState: BrowserState | null = null;
+
+function selectPane(name: string): void {
+  activePane = name;
+  for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('.panel-tab'))) {
+    b.classList.toggle('active', b.dataset.panel === name);
+  }
+  for (const pane of Array.from(document.querySelectorAll<HTMLElement>('.pane'))) {
+    pane.classList.toggle('hidden', pane.id !== `pane-${name}`);
+  }
+  if (latestState) {
+    missingKeyBanner.classList.toggle('hidden', latestState.hasApiKey || activePane === 'key');
+  }
+}
+
+function toggleSidebar(): void {
+  sidebarOpen = !sidebarOpen;
+  leftSidebar.classList.toggle('hidden', !sidebarOpen);
+  void window.glance.setSidebarOpen(sidebarOpen);
+}
 
 function togglePanel(): void {
   panelOpen = !panelOpen;
@@ -180,7 +208,7 @@ function renderAnswer(target: HTMLDivElement, res: ResearchAnswer): void {
 
   if (res.sources.length > 0) {
     const srcRow = document.createElement('div');
-    srcRow.style.marginTop = '8px';
+    srcRow.className = 'source-row';
     for (const s of res.sources) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -230,7 +258,6 @@ function render(state: BrowserState): void {
     tabList.appendChild(el);
   }
 
-  // Update Research tab checkboxes while preserving checked state
   const prevChecked = new Set(
     Array.from(researchTabList.querySelectorAll<HTMLInputElement>('input:checked')).map((i) => i.value)
   );
@@ -255,6 +282,7 @@ function render(state: BrowserState): void {
   reloadBtn.textContent = active?.isLoading ? '…' : '⟳';
   engineSelect.value = state.searchEngine;
   sleepSelect.value = String(state.resources.sleepMinutes);
+  titlebarUrlHint.textContent = active?.url || active?.title || '';
 
   if (active && document.activeElement !== urlInput) {
     urlInput.value = active.url;
@@ -280,7 +308,8 @@ function render(state: BrowserState): void {
       ? `RAM: ${totalRamMb} MB · 💤 ${sleepingCount} sleeping (~${savedRamMb} MB freed)`
       : `RAM: ${totalRamMb} MB`;
 
-  // Agent UI
+  missingKeyBanner.classList.toggle('hidden', state.hasApiKey || activePane === 'key');
+
   const ag = state.agent;
   const busy = ['running', 'paused', 'awaiting_approval', 'awaiting_human'].includes(ag.status);
   agentStartBtn.disabled = busy;
@@ -297,25 +326,20 @@ function render(state: BrowserState): void {
   agentLogs.scrollTop = agentLogs.scrollHeight;
 
   keyStatus.textContent = state.hasApiKey
-    ? '✅ Gemini API key configured (ready for Ask, Research & Agent).'
+    ? '✅ Gemini API key active (ready for Ask, Research & Agent).'
     : 'No API key saved yet. Paste a free Google AI Studio key above.';
 
   document.title = active?.title ? `${active.title} — Glance` : 'Glance';
 }
 
-// Panel tab switching
 for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.panel-tab'))) {
   btn.addEventListener('click', () => {
-    const target = btn.dataset.panel;
-    for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('.panel-tab'))) {
-      b.classList.toggle('active', b === btn);
-    }
-    for (const pane of Array.from(document.querySelectorAll<HTMLElement>('.pane'))) {
-      pane.classList.toggle('hidden', pane.id !== `pane-${target}`);
-    }
+    if (btn.dataset.panel) selectPane(btn.dataset.panel);
   });
 }
 
+gotoKeyBtn.addEventListener('click', () => selectPane('key'));
+sidebarToggleBtn.addEventListener('click', toggleSidebar);
 newTabBtn.addEventListener('click', () => void window.glance.createTab('normal'));
 newPrivateBtn.addEventListener('click', () => void window.glance.createTab('private'));
 aiToggleBtn.addEventListener('click', togglePanel);
@@ -410,16 +434,19 @@ keyForm.addEventListener('submit', async (event) => {
 window.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
     event.preventDefault();
+    if (!sidebarOpen) toggleSidebar();
     urlInput.focus();
     urlInput.select();
   }
 });
 
 window.glance.onFocusAddressBar(() => {
+  if (!sidebarOpen) toggleSidebar();
   urlInput.focus();
   urlInput.select();
 });
 window.glance.onTogglePanel(togglePanel);
+window.glance.onToggleSidebar(toggleSidebar);
 window.glance.onStateChange(render);
 void window.glance.getState().then(render);
 

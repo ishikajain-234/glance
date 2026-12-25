@@ -116,6 +116,14 @@ This document grows after every milestone so you understand **every file and lin
 ### 4. Trusted Actions & Controlled Agent (`src/main/page-actions.ts`, `risk.ts`, `agent.ts`)
 - **Trusted events**: Instead of `el.click()`, `clickRef` finds the element's center and dispatches Chromium `sendInputEvent` mouse events (`typeIntoRef` uses `insertText`), which works cleanly on modern React/SPA sites.
 - **Safety gates**: Agent runs in its own isolated `agent-<id>` partition (`🤖` tab) so it has **no access** to your personal cookies. `isRiskyAction` pauses for human **Allow / Deny** on purchase/delete/submit/password targets, `ask_human` pauses for logins/CAPTCHAs, and the loop caps at 15 steps with Pause/Resume/Stop.
+- **Deterministic quick navigation (`resolveQuickNavigation`)**: Simple commands like `"open gmail"` or `"go to github.com"` navigate immediately without spending an LLM API call (and work even before an API key is configured).
+
+---
+
+## UI Architecture (Arc-Inspired Framing)
+- `BaseWindow` uses `titleBarStyle: 'hiddenInset'` with `trafficLightPosition` so macOS window buttons sit inside our 42px draggable header (`-webkit-app-region: drag`).
+- Each web tab `WebContentsView` calls `view.setBorderRadius(12)` and sits inside an inset frame between the collapsible left sidebar (`244px`, `Cmd+S`) and collapsible right AI panel (`360px`, `Cmd+J`).
+
 
 
 

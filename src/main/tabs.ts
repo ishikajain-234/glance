@@ -364,6 +364,7 @@ export class TabManager {
     }
 
     const view = new WebContentsView({ webPreferences: webTabPreferences(tab.partition) });
+    view.setBorderRadius(12);
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 

@@ -21,6 +21,52 @@ import { isRiskyAction } from './risk';
 
 const MAX_AGENT_STEPS = 15;
 
+const KNOWN_SITE_SHORTCUTS: Record<string, string> = {
+  gmail: 'https://mail.google.com',
+  'google mail': 'https://mail.google.com',
+  youtube: 'https://www.youtube.com',
+  github: 'https://github.com',
+  wikipedia: 'https://en.wikipedia.org',
+  reddit: 'https://www.reddit.com',
+  chatgpt: 'https://chatgpt.com',
+  claude: 'https://claude.ai',
+  x: 'https://x.com',
+  twitter: 'https://x.com',
+  linkedin: 'https://www.linkedin.com',
+};
+
+/**
+ * Pure helper: resolves simple deterministic navigation goals like "open gmail" or "go to github.com"
+ * without wasting an LLM turn — and still works when no API key is configured yet.
+ */
+export function resolveQuickNavigation(goal: string): { url: string; onlyOpen: boolean } | null {
+  const match = goal.trim().match(/^(?:open|go\s+to|visit|launch)\s+(.+)$/i);
+  if (!match) return null;
+
+  const rest = match[1].trim().replace(/[.!?]+$/, '');
+  const lower = rest.toLowerCase();
+
+  if (KNOWN_SITE_SHORTCUTS[lower]) {
+    return { url: KNOWN_SITE_SHORTCUTS[lower], onlyOpen: true };
+  }
+
+  // Check multi-word goal starting with a known site, e.g. "open gmail and find ..."
+  for (const [alias, url] of Object.entries(KNOWN_SITE_SHORTCUTS)) {
+    if (lower.startsWith(`${alias} `)) {
+      return { url, onlyOpen: false };
+    }
+  }
+
+  const firstToken = rest.split(/\s+/)[0];
+  if (/^https?:\/\/\S+$/i.test(firstToken)) {
+    return { url: firstToken, onlyOpen: rest === firstToken };
+  }
+  if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(firstToken)) {
+    return { url: `https://${firstToken}`, onlyOpen: rest === firstToken };
+  }
+  return null;
+}
+
 const AGENT_TOOLS: ToolDeclaration[] = [
   {
     type: 'function',
@@ -212,9 +258,26 @@ export class AgentController {
       const wc = this.getWebContents(tabId);
       if (!wc) throw new Error('Agent tab is no longer available.');
 
-      if (startUrl) {
-        const msg = await openSafeUrl(wc, startUrl);
+      const quickNav = !startUrl ? resolveQuickNavigation(this.state.goal) : null;
+      const initialUrl = startUrl ?? quickNav?.url;
+
+      if (initialUrl) {
+        const msg = await openSafeUrl(wc, initialUrl);
         this.log(msg);
+        this.history.push(msg);
+
+        // Simple navigation goals like "open gmail" succeed immediately without needing an API call
+        if (quickNav?.onlyOpen) {
+          this.state.finalAnswer = apiKey
+            ? `Opened ${initialUrl}`
+            : `Opened ${initialUrl} (add a Gemini API key in the Key tab for multi-step AI tasks)`;
+          this.setStatus('done', this.state.finalAnswer);
+          return;
+        }
+      }
+
+      if (!apiKey) {
+        throw new Error('Missing Gemini API key. Click "Key" in the AI panel to add a free Google AI Studio key.');
       }
 
       for (let step = 1; step <= MAX_AGENT_STEPS; step++) {

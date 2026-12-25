@@ -17,9 +17,11 @@ import {
 import { SettingsStore } from './settings';
 import { TabManager } from './tabs';
 
-const CHROME_HEIGHT = 86; // 34px tab strip + 52px navigation bar
-const STATUS_HEIGHT = 26; // bottom status bar
-const PANEL_WIDTH = 360;  // collapsible right AI side panel
+const TITLEBAR_HEIGHT = 42; // macOS traffic lights + Glance title/controls
+const SIDEBAR_WIDTH = 244;  // Arc-style collapsible left tab & URL sidebar
+const STATUS_HEIGHT = 28;   // bottom status bar
+const PANEL_WIDTH = 360;    // collapsible right AI side panel
+const FRAME_GAP = 8;        // outer inset around rounded web viewport
 
 // Must run before app is ready so Chromium sandboxes all renderer processes.
 enableGlobalSecurity(app);
@@ -38,17 +40,19 @@ let settings: SettingsStore | null = null;
 let shield: PrivacyShield | null = null;
 let resources: ResourceMonitor | null = null;
 let agent: AgentController | null = null;
+let sidebarOpen = true;
 let panelOpen = false;
 
 function getContentRect(): Electron.Rectangle {
-  if (!mainWindow) return { x: 0, y: CHROME_HEIGHT, width: 1280, height: 708 };
+  if (!mainWindow) return { x: SIDEBAR_WIDTH + FRAME_GAP, y: TITLEBAR_HEIGHT, width: 1000, height: 740 };
   const { width, height } = mainWindow.getContentBounds();
-  const sideWidth = panelOpen ? PANEL_WIDTH : 0;
+  const left = sidebarOpen ? SIDEBAR_WIDTH + FRAME_GAP : FRAME_GAP;
+  const right = panelOpen ? PANEL_WIDTH + FRAME_GAP : FRAME_GAP;
   return {
-    x: 0,
-    y: CHROME_HEIGHT,
-    width: Math.max(240, width - sideWidth),
-    height: Math.max(0, height - CHROME_HEIGHT - STATUS_HEIGHT),
+    x: left,
+    y: TITLEBAR_HEIGHT,
+    width: Math.max(260, width - left - right),
+    height: Math.max(120, height - TITLEBAR_HEIGHT - STATUS_HEIGHT - FRAME_GAP),
   };
 }
 
@@ -137,6 +141,12 @@ function registerIpc(): void {
     }
     settings?.update({ sleepMinutes: minutes });
     resources?.setSleepMinutes(minutes);
+  });
+
+  ipcMain.handle('ui:set-sidebar', (event, open: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    sidebarOpen = Boolean(open);
+    layout();
   });
 
   ipcMain.handle('ui:set-panel', (event, open: unknown) => {
@@ -262,6 +272,11 @@ function installMenu(): void {
       label: 'View',
       submenu: [
         {
+          label: 'Toggle Sidebar',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => shellView?.webContents.send('ui:toggle-sidebar'),
+        },
+        {
           label: 'Toggle AI Panel',
           accelerator: 'CmdOrCtrl+J',
           click: () => shellView?.webContents.send('ui:toggle-panel'),
@@ -320,11 +335,14 @@ async function createBrowserWindow(): Promise<void> {
   );
 
   mainWindow = new BaseWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 780,
-    minHeight: 540,
+    width: 1340,
+    height: 850,
+    minWidth: 820,
+    minHeight: 560,
     title: 'Glance',
+    backgroundColor: '#0c0f15',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 13 },
   });
 
   shellView = new WebContentsView({ webPreferences: shellPreferences(preloadPath) });

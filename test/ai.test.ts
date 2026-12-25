@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveQuickNavigation } from '../src/main/agent';
 import { parseInteractionResponse, selectModelForTask } from '../src/main/ai';
 import { diffSnapshots, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
 import { passesLuhn, redactPii } from '../src/main/redact';
@@ -109,4 +110,24 @@ test('AI model orchestrator picks task-appropriate models and parses steps', () 
   );
   assert.deepEqual(parsed.toolCall, { name: 'click', args: { ref: 4 } });
   assert.equal(parsed.tokens, 320);
+});
+
+test('resolveQuickNavigation handles direct site commands without an LLM turn', () => {
+  assert.deepEqual(resolveQuickNavigation('open gmail'), {
+    url: 'https://mail.google.com',
+    onlyOpen: true,
+  });
+  assert.deepEqual(resolveQuickNavigation('open google mail'), {
+    url: 'https://mail.google.com',
+    onlyOpen: true,
+  });
+  assert.deepEqual(resolveQuickNavigation('go to github.com'), {
+    url: 'https://github.com',
+    onlyOpen: true,
+  });
+  assert.deepEqual(resolveQuickNavigation('open gmail and find unread'), {
+    url: 'https://mail.google.com',
+    onlyOpen: false,
+  });
+  assert.equal(resolveQuickNavigation('find the cheapest book'), null);
 });
