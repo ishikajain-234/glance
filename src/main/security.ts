@@ -63,20 +63,33 @@ export function webTabPreferences(partition: string): WebPreferences {
 /**
  * Verifies an IPC message came strictly from our local UI shell file URL.
  */
-export function isTrustedShellSender(senderUrl: string | undefined, expectedShellUrl: string): boolean {
+export function isTrustedShellSender(
+  senderUrl: string | undefined,
+  expectedShellUrls: string | string[]
+): boolean {
   if (!senderUrl) return false;
+  const list = Array.isArray(expectedShellUrls) ? expectedShellUrls : [expectedShellUrls];
   try {
     const actual = new URL(senderUrl);
-    const expected = new URL(expectedShellUrl);
-    return actual.protocol === 'file:' && actual.pathname === expected.pathname;
+    if (actual.protocol !== 'file:') return false;
+    return list.some((u) => {
+      try {
+        return actual.pathname === new URL(u).pathname;
+      } catch {
+        return false;
+      }
+    });
   } catch {
     return false;
   }
 }
 
-export function assertTrustedIpc(event: IpcMainInvokeEvent, expectedShellUrl: string): void {
+export function assertTrustedIpc(
+  event: IpcMainInvokeEvent,
+  expectedShellUrls: string | string[]
+): void {
   const frameUrl = event.senderFrame?.url;
-  if (!isTrustedShellSender(frameUrl, expectedShellUrl)) {
+  if (!isTrustedShellSender(frameUrl, expectedShellUrls)) {
     throw new Error(`Blocked untrusted IPC call from: ${frameUrl ?? 'unknown'}`);
   }
 }
@@ -109,7 +122,7 @@ export function hardenSession(ses: Session, isShellSession: boolean, appName = '
  */
 export function installWebContentsGuards(
   app: App,
-  shellUrl: string,
+  shellUrls: string | string[],
   getPartitionForWebContents: (webContentsId: number) => string,
   onNewTabUrl: (url: string, sourceWebContentsId: number) => void
 ): void {
@@ -120,10 +133,10 @@ export function installWebContentsGuards(
 
     contents.on('will-navigate', (event, targetUrl) => {
       const currentUrl = contents.getURL();
-      const isShell = isTrustedShellSender(currentUrl, shellUrl);
+      const isShell = isTrustedShellSender(currentUrl, shellUrls);
 
       if (isShell) {
-        if (!isTrustedShellSender(targetUrl, shellUrl)) {
+        if (!isTrustedShellSender(targetUrl, shellUrls)) {
           event.preventDefault();
         }
         return;

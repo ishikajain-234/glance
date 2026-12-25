@@ -124,6 +124,9 @@ This document grows after every milestone so you understand **every file and lin
 - `BaseWindow` uses `titleBarStyle: 'hiddenInset'` with `trafficLightPosition` so macOS window buttons sit inside a clean 2-row top chrome (`40px` tab strip with favicons + `46px` centered omnibar).
 - Each web tab `WebContentsView` calls `view.setBorderRadius(10)` and sits inside an `8px` padded frame, expanding to full width when the right AI drawer (`380px`, `Cmd+J`) is closed.
 - Everyday essentials live directly on `TabManager`: `page-favicon-updated`, `closedUrls` stack (`Cmd+Shift+T`), `findInPage` (`Cmd+F`), `will-download` (`~/Downloads`), `context-menu` (`Inspect Element`, `Open Link in New Tab`), `zoom`, and `toggleDevTools`.
+- **Adjacent `+` tab action**: `.tab-list` uses `flex: 0 1 auto` so `+` and Private Tab stay right next to the last open tab instead of sitting on the far edge.
+- **Omnibar Autocomplete (`src/main/suggest.ts`, `src/renderer/suggest.ts`)**: Because HTML dropdowns inside `shellView` would sit behind the active `WebContentsView`, a floating `suggestView` renders suggestions *above* the page without stealing omnibar focus. It merges matching open tabs, bookmarks, and history with search completions — and skips remote autocomplete queries in Private tabs.
+- **General + Page-Aware AI Chat (`src/main/research.ts`)**: When on a real webpage, `<page>` is passed as optional context while still allowing general knowledge, coding, and follow-up questions (with the last 6 chat turns included). When on New Tab (`home.html`), general questions go straight to Gemini with no dummy page restriction.
 - `renderMarkdownInto(container, markdown)` safely builds DOM elements (`<p>`, `<ul>`, `<li>`, `<strong>`, `<code>`) without `innerHTML`.
 
 ---

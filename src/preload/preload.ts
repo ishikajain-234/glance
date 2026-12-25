@@ -29,10 +29,23 @@ contextBridge.exposeInMainWorld('glance', {
   saveApiKey: (apiKey: string, persist: boolean): Promise<{ ok: boolean; model: string | null }> =>
     ipcRenderer.invoke('settings:set-api-key', { apiKey, persist }),
   previewPage: (): Promise<ConsentPreview> => ipcRenderer.invoke('ai:preview'),
-  askPage: (question: string | null): Promise<ResearchAnswer> =>
-    ipcRenderer.invoke('ai:ask', question),
+  askPage: (
+    question: string | null,
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>
+  ): Promise<ResearchAnswer> => ipcRenderer.invoke('ai:ask', { question, history }),
   researchTabs: (tabIds: string[], question: string): Promise<ResearchAnswer> =>
     ipcRenderer.invoke('ai:research', { tabIds, question }),
+  updateSuggest: (query: string, rect: { x: number; y: number; width: number }): Promise<void> =>
+    ipcRenderer.invoke('suggest:update', { query, rect }),
+  moveSuggest: (delta: number): Promise<void> => ipcRenderer.invoke('suggest:move', delta),
+  confirmSuggest: (): Promise<boolean> => ipcRenderer.invoke('suggest:confirm'),
+  hideSuggest: (): Promise<void> => ipcRenderer.invoke('suggest:hide'),
+  pickSuggestion: (item: unknown): Promise<void> => ipcRenderer.invoke('suggest:pick', item),
+  onSuggestUpdate: (listener: (payload: unknown) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
+    ipcRenderer.on('suggest:updated', handler);
+    return () => ipcRenderer.removeListener('suggest:updated', handler);
+  },
   agentStart: (goal: string, startUrl?: string): Promise<string> =>
     ipcRenderer.invoke('agent:start', { goal, startUrl }),
   agentSelect: (runId: string): Promise<void> => ipcRenderer.invoke('agent:select', runId),

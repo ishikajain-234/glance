@@ -8,7 +8,7 @@ import { verifyApiKey } from './ai';
 import { LibraryStore } from './library';
 import { McpBridgeServer } from './mcp-bridge';
 import { PrivacyShield } from './privacy';
-import { askOrSummarizePage, buildConsentPreview, researchAcrossTabs } from './research';
+import { askOrSummarizePage, buildConsentPreview, type ChatTurn, researchAcrossTabs } from './research';
 import { ResourceMonitor } from './resources';
 import {
   assertTrustedIpc,
@@ -18,6 +18,7 @@ import {
   shellPreferences,
 } from './security';
 import { SettingsStore } from './settings';
+import { buildLocalSuggestions, fetchSearchCompletions, type OmnibarSuggestion } from './suggest';
 import { TabManager } from './tabs';
 
 const TOP_CHROME_HEIGHT = 86; // 40px tab strip + 46px omnibar
@@ -29,13 +30,17 @@ enableGlobalSecurity(app);
 
 const appRoot = app.getAppPath();
 const shellHtmlPath = path.join(appRoot, 'src/renderer/index.html');
+const suggestHtmlPath = path.join(appRoot, 'src/renderer/suggest.html');
 const homeHtmlPath = path.join(appRoot, 'src/renderer/home.html');
 const trackersPath = path.join(appRoot, 'data/trackers.txt');
 const shellUrl = pathToFileURL(shellHtmlPath).href;
+const suggestUrl = pathToFileURL(suggestHtmlPath).href;
+const trustedShellUrls = [shellUrl, suggestUrl];
 const preloadPath = path.resolve(__dirname, '../preload/preload.js');
 
 let mainWindow: BaseWindow | null = null;
 let shellView: WebContentsView | null = null;
+let suggestView: WebContentsView | null = null;
 let tabManager: TabManager | null = null;
 let settings: SettingsStore | null = null;
 let library: LibraryStore | null = null;
@@ -45,6 +50,9 @@ let agent: AgentController | null = null;
 let mcpBridge: McpBridgeServer | null = null;
 let panelOpen = false;
 let findOpen = false;
+let currentSuggestions: OmnibarSuggestion[] = [];
+let selectedSuggestIndex = -1;
+let suggestSeq = 0;
 
 function getContentRect(): Electron.Rectangle {
   if (!mainWindow) return { x: FRAME_GAP, y: TOP_CHROME_HEIGHT, width: 1264, height: 740 };
@@ -69,6 +77,43 @@ function layout(): void {
   const { width, height } = mainWindow.getContentBounds();
   shellView.setBounds({ x: 0, y: 0, width, height });
   tabManager?.layout();
+}
+
+function hideSuggestOverlay(): void {
+  currentSuggestions = [];
+  selectedSuggestIndex = -1;
+  if (mainWindow && suggestView) {
+    mainWindow.contentView.removeChildView(suggestView);
+  }
+}
+
+function showSuggestOverlay(rect: { x: number; y: number; width: number }): void {
+  if (!mainWindow || !suggestView) return;
+  if (currentSuggestions.length === 0) {
+    hideSuggestOverlay();
+    return;
+  }
+  const height = currentSuggestions.length * 38 + 16;
+  mainWindow.contentView.addChildView(suggestView);
+  suggestView.setBounds({
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.max(260, Math.round(rect.width)),
+    height,
+  });
+  suggestView.webContents.send('suggest:updated', {
+    items: currentSuggestions,
+    selectedIndex: selectedSuggestIndex,
+  });
+}
+
+function applySuggestion(item: OmnibarSuggestion): void {
+  hideSuggestOverlay();
+  if (item.kind === 'tab' && item.tabId) {
+    tabManager?.activate(item.tabId);
+    return;
+  }
+  tabManager?.navigate(item.value);
 }
 
 function isTabMode(val: unknown): val is TabMode {
@@ -232,17 +277,121 @@ function registerIpc(): void {
     return buildConsentPreview(active.wc);
   });
 
-  ipcMain.handle('ai:ask', async (event, question: unknown) => {
-    assertTrustedIpc(event, shellUrl);
+  ipcMain.handle('ai:ask', async (event, payload: unknown) => {
+    assertTrustedIpc(event, trustedShellUrls);
     const active = tabManager?.getActiveWebContents();
     if (!active) throw new Error('No active tab');
-    const q = typeof question === 'string' && question.trim() ? question.trim() : null;
+
+    let q: string | null = null;
+    let history: ChatTurn[] = [];
+    if (typeof payload === 'string') {
+      q = payload.trim() || null;
+    } else if (typeof payload === 'object' && payload !== null) {
+      const obj = payload as Record<string, unknown>;
+      q = typeof obj.question === 'string' && obj.question.trim() ? obj.question.trim() : null;
+      if (Array.isArray(obj.history)) {
+        history = obj.history
+          .filter(
+            (m): m is ChatTurn =>
+              typeof m === 'object' &&
+              m !== null &&
+              ((m as ChatTurn).role === 'user' || (m as ChatTurn).role === 'assistant') &&
+              typeof (m as ChatTurn).text === 'string'
+          )
+          .slice(-6);
+      }
+    }
+
     return askOrSummarizePage({
       wc: active.wc,
       tabId: active.tabId,
       apiKey: settings?.getApiKey() ?? '',
       question: q,
+      history,
     });
+  });
+
+  ipcMain.handle('suggest:update', async (event, payload: unknown) => {
+    assertTrustedIpc(event, trustedShellUrls);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const query = typeof obj.query === 'string' ? obj.query : '';
+    const rect = (typeof obj.rect === 'object' && obj.rect !== null
+      ? obj.rect
+      : { x: 180, y: 84, width: 600 }) as { x: number; y: number; width: number };
+
+    const seq = ++suggestSeq;
+    if (!query.trim() || !tabManager || !library) {
+      hideSuggestOverlay();
+      return;
+    }
+
+    const st = tabManager.getState();
+    const lib = library.getData();
+    const local = buildLocalSuggestions(query, st.tabs, lib.bookmarks, lib.history);
+    const activeTab = st.tabs.find((t) => t.id === st.activeTabId);
+
+    currentSuggestions = local;
+    selectedSuggestIndex = -1;
+    showSuggestOverlay(rect);
+
+    // Privacy: in Private tabs, do NOT leak keystrokes to remote autocomplete APIs
+    if (activeTab?.mode === 'private') return;
+
+    const remoteQueries = await fetchSearchCompletions(query, st.searchEngine);
+    if (seq !== suggestSeq) return; // Stale keystroke
+
+    const merged = [...local];
+    for (const qText of remoteQueries) {
+      if (merged.length >= 7) break;
+      if (!merged.some((m) => m.title.toLowerCase() === qText.toLowerCase())) {
+        merged.push({
+          kind: 'search',
+          title: qText,
+          subtitle: `Search with ${st.searchEngine}`,
+          value: qText,
+        });
+      }
+    }
+    currentSuggestions = merged;
+    showSuggestOverlay(rect);
+  });
+
+  ipcMain.handle('suggest:move', (event, delta: unknown) => {
+    assertTrustedIpc(event, trustedShellUrls);
+    if (currentSuggestions.length === 0) return;
+    const step = typeof delta === 'number' && delta < 0 ? -1 : 1;
+    if (selectedSuggestIndex === -1) {
+      selectedSuggestIndex = step > 0 ? 0 : currentSuggestions.length - 1;
+    } else {
+      selectedSuggestIndex =
+        (selectedSuggestIndex + step + currentSuggestions.length) % currentSuggestions.length;
+    }
+    suggestView?.webContents.send('suggest:updated', {
+      items: currentSuggestions,
+      selectedIndex: selectedSuggestIndex,
+    });
+  });
+
+  ipcMain.handle('suggest:confirm', (event) => {
+    assertTrustedIpc(event, trustedShellUrls);
+    if (selectedSuggestIndex >= 0 && currentSuggestions[selectedSuggestIndex]) {
+      applySuggestion(currentSuggestions[selectedSuggestIndex]);
+      return true;
+    }
+    hideSuggestOverlay();
+    return false;
+  });
+
+  ipcMain.handle('suggest:hide', (event) => {
+    assertTrustedIpc(event, trustedShellUrls);
+    hideSuggestOverlay();
+  });
+
+  ipcMain.handle('suggest:pick', (event, item: unknown) => {
+    assertTrustedIpc(event, trustedShellUrls);
+    if (typeof item === 'object' && item !== null && typeof (item as OmnibarSuggestion).value === 'string') {
+      applySuggestion(item as OmnibarSuggestion);
+    }
   });
 
   ipcMain.handle('ai:research', async (event, payload: unknown) => {
@@ -387,7 +536,7 @@ async function createBrowserWindow(): Promise<void> {
 
   installWebContentsGuards(
     app,
-    shellUrl,
+    trustedShellUrls,
     (wcId) => tabManager?.findTabByWebContentsId(wcId).partition ?? 'persist:main',
     (popupUrl, sourceWcId) => {
       const { mode } = tabManager?.findTabByWebContentsId(sourceWcId) ?? { mode: 'normal' as TabMode };
@@ -407,8 +556,13 @@ async function createBrowserWindow(): Promise<void> {
   });
 
   shellView = new WebContentsView({ webPreferences: shellPreferences(preloadPath) });
+  suggestView = new WebContentsView({ webPreferences: shellPreferences(preloadPath) });
+  suggestView.setBackgroundColor('#00000000');
   mainWindow.contentView.addChildView(shellView);
-  mainWindow.on('resize', layout);
+  mainWindow.on('resize', () => {
+    hideSuggestOverlay();
+    layout();
+  });
 
   tabManager = new TabManager(
     mainWindow,
@@ -466,6 +620,7 @@ async function createBrowserWindow(): Promise<void> {
 
   layout();
   await shellView.webContents.loadFile(shellHtmlPath);
+  await suggestView.webContents.loadFile(suggestHtmlPath);
   tabManager.create(undefined, 'normal');
   resources.start();
 }

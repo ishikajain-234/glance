@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { filterLibraryItems, recordHistoryItem, toggleBookmarkItem } from '../src/main/library';
 import { isAuthorizedBridgeRequest } from '../src/main/mcp-bridge';
+import { buildLocalSuggestions } from '../src/main/suggest';
 
 test('toggleBookmarkItem adds and removes safe http(s) bookmarks only', () => {
   let list = toggleBookmarkItem([], 'https://github.com', 'GitHub', 100);
@@ -32,4 +33,34 @@ test('isAuthorizedBridgeRequest enforces exact bearer token', () => {
   assert.equal(isAuthorizedBridgeRequest('Bearer secret123', 'secret123'), true);
   assert.equal(isAuthorizedBridgeRequest('Bearer wrong', 'secret123'), false);
   assert.equal(isAuthorizedBridgeRequest(undefined, 'secret123'), false);
+});
+
+test('buildLocalSuggestions ranks tabs, bookmarks, and history without duplicates', () => {
+  const suggestions = buildLocalSuggestions(
+    'git',
+    [
+      {
+        id: 't1',
+        title: 'GitHub',
+        url: 'https://github.com',
+        favicon: null,
+        mode: 'normal',
+        canGoBack: false,
+        canGoForward: false,
+        isLoading: false,
+        isSleeping: false,
+        blockedCount: 0,
+        loadMs: null,
+      },
+    ],
+    [
+      { url: 'https://github.com', title: 'GitHub', addedAt: 1 },
+      { url: 'https://git-scm.com', title: 'Git Docs', addedAt: 2 },
+    ],
+    [{ url: 'https://gist.github.com', title: 'GitHub Gist', visitedAt: 3 }]
+  );
+  assert.equal(suggestions.length, 3);
+  assert.equal(suggestions[0].kind, 'tab');
+  assert.equal(suggestions[1].kind, 'bookmark');
+  assert.equal(suggestions[2].kind, 'history');
 });

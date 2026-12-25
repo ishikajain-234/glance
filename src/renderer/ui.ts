@@ -124,8 +124,15 @@ interface GlanceBridge {
   setFindOpen(open: boolean): Promise<void>;
   saveApiKey(apiKey: string, persist: boolean): Promise<{ ok: boolean; model: string | null }>;
   previewPage(): Promise<ConsentPreview>;
-  askPage(question: string | null): Promise<ResearchAnswer>;
+  askPage(
+    question: string | null,
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>
+  ): Promise<ResearchAnswer>;
   researchTabs(tabIds: string[], question: string): Promise<ResearchAnswer>;
+  updateSuggest(query: string, rect: { x: number; y: number; width: number }): Promise<void>;
+  moveSuggest(delta: number): Promise<void>;
+  confirmSuggest(): Promise<boolean>;
+  hideSuggest(): Promise<void>;
   agentStart(goal: string, startUrl?: string): Promise<string>;
   agentSelect(runId: string): Promise<void>;
   agentPause(runId?: string): Promise<void>;
@@ -225,6 +232,7 @@ let panelOpen = false;
 let activePane = 'chat';
 let compareTabsMode = false;
 let latestState: BrowserState | null = null;
+const chatHistory: Array<{ role: 'user' | 'assistant'; text: string }> = [];
 
 function openPane(name: string): void {
   activePane = name;
@@ -601,10 +609,39 @@ libraryBtn.addEventListener('click', () => {
 });
 aiToggleBtn.addEventListener('click', togglePanel);
 
-urlForm.addEventListener('submit', (event) => {
+urlForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  void window.glance.navigate(urlInput.value);
+  const picked = await window.glance.confirmSuggest();
+  if (!picked) {
+    void window.glance.navigate(urlInput.value);
+  }
   urlInput.blur();
+});
+
+urlInput.addEventListener('input', () => {
+  const rect = urlForm.getBoundingClientRect();
+  void window.glance.updateSuggest(urlInput.value, {
+    x: rect.left,
+    y: rect.bottom + 4,
+    width: rect.width,
+  });
+});
+
+urlInput.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    void window.glance.moveSuggest(1);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    void window.glance.moveSuggest(-1);
+  } else if (event.key === 'Escape') {
+    void window.glance.hideSuggest();
+    urlInput.blur();
+  }
+});
+
+urlInput.addEventListener('blur', () => {
+  setTimeout(() => void window.glance.hideSuggest(), 120);
 });
 
 // Find in Page
@@ -656,12 +693,16 @@ async function runChatQuery(question: string | null): Promise<void> {
   addUserBubble(display);
   const bubble = addAssistantPlaceholder('Thinking…');
   try {
+    let res: ResearchAnswer;
     if (compareTabsMode && question) {
       const ids = Array.from(multiTabPicker.querySelectorAll<HTMLInputElement>('input:checked')).map((i) => i.value);
-      fillAssistantBubble(bubble, await window.glance.researchTabs(ids, question));
+      res = await window.glance.researchTabs(ids, question);
     } else {
-      fillAssistantBubble(bubble, await window.glance.askPage(question));
+      res = await window.glance.askPage(question, chatHistory);
     }
+    fillAssistantBubble(bubble, res);
+    chatHistory.push({ role: 'user', text: display }, { role: 'assistant', text: res.answer });
+    if (chatHistory.length > 12) chatHistory.splice(0, chatHistory.length - 12);
   } catch (err) {
     bubble.textContent = err instanceof Error ? err.message : String(err);
   }
