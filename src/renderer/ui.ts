@@ -1,3 +1,5 @@
+import { MicVoiceRecorder, TabCaptionSession } from './audio-capture.js';
+
 type TabMode = 'normal' | 'private' | 'agent';
 type SearchEngine = 'brave' | 'duckduckgo' | 'google';
 
@@ -64,6 +66,19 @@ interface BrowserState {
   agent: AgentState;
 }
 
+interface TranscribeResult {
+  model: string;
+  text: string;
+  tokens: number;
+}
+
+interface VoiceCommandResult {
+  transcript: string;
+  route: string;
+  reply: string;
+  tokens: number;
+}
+
 interface GlanceBridge {
   createTab(mode?: TabMode, url?: string): Promise<string>;
   activateTab(id: string): Promise<void>;
@@ -77,10 +92,14 @@ interface GlanceBridge {
   setSleepMinutes(minutes: number): Promise<void>;
   setSidebarOpen(open: boolean): Promise<void>;
   setPanelOpen(open: boolean): Promise<void>;
+  setCaptionsOpen(open: boolean): Promise<void>;
   saveApiKey(apiKey: string, persist: boolean): Promise<void>;
   previewPage(): Promise<ConsentPreview>;
   askPage(question: string | null): Promise<ResearchAnswer>;
   researchTabs(tabIds: string[], question: string): Promise<ResearchAnswer>;
+  transcribeAudio(wavBase64: string): Promise<TranscribeResult>;
+  summarizeTranscript(transcript: string): Promise<ResearchAnswer>;
+  runVoiceCommand(wavBase64: string): Promise<VoiceCommandResult>;
   agentStart(goal: string, startUrl?: string): Promise<void>;
   agentPause(): Promise<void>;
   agentResume(): Promise<void>;
@@ -114,8 +133,18 @@ const urlForm = $<HTMLFormElement>('url-form');
 const urlInput = $<HTMLInputElement>('url-input');
 const engineSelect = $<HTMLSelectElement>('engine-select');
 const shieldBtn = $<HTMLButtonElement>('shield-btn');
+const ccToggleBtn = $<HTMLButtonElement>('cc-toggle-btn');
+const voiceToggleBtn = $<HTMLButtonElement>('voice-toggle-btn');
 const aiToggleBtn = $<HTMLButtonElement>('ai-toggle-btn');
 const sidePanel = $<HTMLElement>('side-panel');
+const captionsBar = $<HTMLElement>('captions-bar');
+const captionsText = $<HTMLSpanElement>('captions-text');
+const captionsStats = $<HTMLSpanElement>('captions-stats');
+const captionsSummarizeBtn = $<HTMLButtonElement>('captions-summarize-btn');
+const captionsCloseBtn = $<HTMLButtonElement>('captions-close-btn');
+const panelVoiceBtn = $<HTMLButtonElement>('panel-voice-btn');
+const voiceSpeakToggle = $<HTMLInputElement>('voice-speak-toggle');
+const voiceStatus = $<HTMLDivElement>('voice-status');
 const missingKeyBanner = $<HTMLDivElement>('missing-key-banner');
 const gotoKeyBtn = $<HTMLButtonElement>('goto-key-btn');
 
@@ -449,5 +478,129 @@ window.glance.onTogglePanel(togglePanel);
 window.glance.onToggleSidebar(toggleSidebar);
 window.glance.onStateChange(render);
 void window.glance.getState().then(render);
+
+// --- Live Captions & Voice Agent (VAD + Token-Optimal Routing) ---
+let captionsOn = false;
+let captionTokens = 0;
+let silentChunksSkipped = 0;
+let transcriptLines: string[] = [];
+
+const captionSession = new TabCaptionSession(
+  async (wavBase64) => {
+    const res = await window.glance.transcribeAudio(wavBase64);
+    captionTokens += res.tokens;
+    if (res.text) {
+      transcriptLines.push(res.text);
+      captionsText.textContent = res.text;
+    }
+    captionsStats.textContent = `${captionTokens} tok · ${silentChunksSkipped} silent skipped`;
+  },
+  () => {
+    silentChunksSkipped += 1;
+    captionsStats.textContent = `${captionTokens} tok · ${silentChunksSkipped} silent skipped`;
+  },
+  (msg) => {
+    captionsText.textContent = `Caption error: ${msg}`;
+  }
+);
+
+async function toggleCaptions(): Promise<void> {
+  if (captionsOn) {
+    captionsOn = false;
+    captionSession.stop();
+    captionsBar.classList.add('hidden');
+    ccToggleBtn.classList.remove('active');
+    await window.glance.setCaptionsOpen(false);
+    return;
+  }
+
+  captionsOn = true;
+  captionTokens = 0;
+  silentChunksSkipped = 0;
+  transcriptLines = [];
+  captionsText.textContent = 'Listening to active tab audio (silence skipped locally)…';
+  captionsStats.textContent = '0 tok · 0 silent skipped';
+  captionsBar.classList.remove('hidden');
+  ccToggleBtn.classList.add('active');
+  await window.glance.setCaptionsOpen(true);
+
+  try {
+    await captionSession.start();
+  } catch (err) {
+    captionsText.textContent = err instanceof Error ? err.message : String(err);
+  }
+}
+
+ccToggleBtn.addEventListener('click', () => void toggleCaptions());
+captionsCloseBtn.addEventListener('click', () => {
+  if (captionsOn) void toggleCaptions();
+});
+captionsSummarizeBtn.addEventListener('click', async () => {
+  if (!panelOpen) togglePanel();
+  selectPane('ask');
+  askOutput.textContent = 'Summarizing live captions with gemini-3.5-flash-lite…';
+  try {
+    const res = await window.glance.summarizeTranscript(transcriptLines.join(' '));
+    renderAnswer(askOutput, res);
+  } catch (err) {
+    askOutput.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+function speakReply(text: string): void {
+  if (!voiceSpeakToggle.checked || typeof window.speechSynthesis === 'undefined') return;
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text.slice(0, 260));
+  utter.rate = 1.05;
+  window.speechSynthesis.speak(utter);
+}
+
+const micRecorder = new MicVoiceRecorder(
+  (wavBase64) => {
+    voiceToggleBtn.classList.remove('listening');
+    voiceToggleBtn.textContent = '🎙 Voice';
+    panelVoiceBtn.textContent = '🎙 Speak command';
+
+    if (!wavBase64) {
+      voiceStatus.textContent = 'No speech detected — skipped API call (0 tokens).';
+      return;
+    }
+
+    voiceStatus.textContent = 'Transcribing with gemini-transcribe-1…';
+    void window.glance
+      .runVoiceCommand(wavBase64)
+      .then((res) => {
+        voiceStatus.textContent = `"${res.transcript}" → ${res.route} (${res.tokens} tok)`;
+        if (res.reply) {
+          agentAnswer.textContent = res.reply;
+          speakReply(res.reply);
+        }
+      })
+      .catch((err) => {
+        voiceStatus.textContent = err instanceof Error ? err.message : String(err);
+      });
+  },
+  (msg) => {
+    voiceToggleBtn.classList.remove('listening');
+    voiceToggleBtn.textContent = '🎙 Voice';
+    panelVoiceBtn.textContent = '🎙 Speak command';
+    voiceStatus.textContent = `Mic error: ${msg}`;
+  }
+);
+
+function toggleVoice(): void {
+  if (micRecorder.isRecording()) {
+    micRecorder.finish();
+    return;
+  }
+  voiceToggleBtn.classList.add('listening');
+  voiceToggleBtn.textContent = '⏹ Listening';
+  panelVoiceBtn.textContent = '⏹ Stop & send';
+  voiceStatus.textContent = 'Listening… (auto-sends on 1.2s pause)';
+  void micRecorder.start();
+}
+
+voiceToggleBtn.addEventListener('click', toggleVoice);
+panelVoiceBtn.addEventListener('click', toggleVoice);
 
 export {};

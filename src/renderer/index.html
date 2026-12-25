@@ -37,6 +37,12 @@
         <div id="titlebar-url-hint" class="titlebar-center"></div>
 
         <div class="titlebar-right">
+          <button id="cc-toggle-btn" type="button" class="pill-btn" title="Live Captions for active tab">
+            💬 CC
+          </button>
+          <button id="voice-toggle-btn" type="button" class="pill-btn" title="Voice Agent (Push-to-Talk)">
+            🎙 Voice
+          </button>
           <button id="shield-btn" type="button" class="badge" title="Toggle ad/tracker shield">
             🛡 0
           </button>
@@ -131,6 +137,16 @@
               </div>
             </form>
             <div id="agent-meta" class="meta-line">Idle · 0 tokens</div>
+            <div class="voice-box card">
+              <div class="row-actions">
+                <button id="panel-voice-btn" type="button">🎙 Speak command</button>
+                <label class="checkbox-row">
+                  <input id="voice-speak-toggle" type="checkbox" checked />
+                  🔊 Speak replies
+                </label>
+              </div>
+              <div id="voice-status" class="pane-note">VAD enabled: silence skips API calls (0 tokens).</div>
+            </div>
             <div id="agent-approval-card" class="card alert hidden">
               <div id="agent-approval-text"></div>
               <div class="row-actions">
@@ -161,6 +177,13 @@
         </aside>
       </div>
 
+      <section id="captions-bar" class="captions-bar hidden" aria-label="Live Captions">
+        <span id="captions-text" class="captions-text">Listening to active tab audio…</span>
+        <span id="captions-stats" class="captions-stats">0 tok · 0 silent skipped</span>
+        <button id="captions-summarize-btn" type="button" class="mini-btn">Summarize</button>
+        <button id="captions-close-btn" type="button" class="mini-btn">×</button>
+      </section>
+
       <footer class="statusbar">
         <span id="status-privacy">🛡 Blocked: 0</span>
         <span id="status-load">⚡ —</span>
@@ -176,6 +199,6 @@
         </label>
       </footer>
     </div>
-    <script type="module" src="../../dist/renderer/ui.js"></script>
+    <script type="module" src="../../dist/renderer/renderer/ui.js"></script>
   </body>
 </html>

@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BrowserState, ConsentPreview, ResearchAnswer, TabMode } from '../shared/types';
+import type {
+  BrowserState,
+  ConsentPreview,
+  ResearchAnswer,
+  TabMode,
+  TranscribeResult,
+  VoiceCommandResult,
+} from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
 /**
@@ -22,6 +29,7 @@ contextBridge.exposeInMainWorld('glance', {
     ipcRenderer.invoke('resources:set-sleep', minutes),
   setSidebarOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-sidebar', open),
   setPanelOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-panel', open),
+  setCaptionsOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-captions', open),
   saveApiKey: (apiKey: string, persist: boolean): Promise<void> =>
     ipcRenderer.invoke('settings:set-api-key', { apiKey, persist }),
   previewPage: (): Promise<ConsentPreview> => ipcRenderer.invoke('ai:preview'),
@@ -29,6 +37,12 @@ contextBridge.exposeInMainWorld('glance', {
     ipcRenderer.invoke('ai:ask', question),
   researchTabs: (tabIds: string[], question: string): Promise<ResearchAnswer> =>
     ipcRenderer.invoke('ai:research', { tabIds, question }),
+  transcribeAudio: (wavBase64: string): Promise<TranscribeResult> =>
+    ipcRenderer.invoke('ai:transcribe', wavBase64),
+  summarizeTranscript: (transcript: string): Promise<ResearchAnswer> =>
+    ipcRenderer.invoke('ai:summarize-transcript', transcript),
+  runVoiceCommand: (wavBase64: string): Promise<VoiceCommandResult> =>
+    ipcRenderer.invoke('voice:command', wavBase64),
   agentStart: (goal: string, startUrl?: string): Promise<void> =>
     ipcRenderer.invoke('agent:start', { goal, startUrl }),
   agentPause: (): Promise<void> => ipcRenderer.invoke('agent:pause'),

@@ -1,4 +1,4 @@
-import type { App, IpcMainInvokeEvent, Session, WebPreferences } from 'electron';
+import type { App, IpcMainInvokeEvent, Session, WebFrameMain, WebPreferences } from 'electron';
 import { isSafeWebUrl } from '../shared/url';
 
 /**
@@ -84,13 +84,44 @@ export function assertTrustedIpc(event: IpcMainInvokeEvent, expectedShellUrl: st
 
 /**
  * Applies deny-by-default permissions, clean User-Agent (for logins), and shell CSP.
+ * Only our trusted local shell URL is allowed mic (`media`) and tab-audio (`display-capture`) access.
  */
-export function hardenSession(ses: Session, isShellSession: boolean, appName = 'glance'): void {
-  ses.setPermissionRequestHandler((_wc, _permission, callback) => {
+export function hardenSession(
+  ses: Session,
+  isShellSession: boolean,
+  appName = 'glance',
+  shellUrl?: string,
+  getActiveTabFrame?: () => WebFrameMain | null
+): void {
+  ses.setPermissionRequestHandler((wc, permission, callback) => {
+    if (
+      isShellSession &&
+      shellUrl &&
+      isTrustedShellSender(wc.getURL(), shellUrl) &&
+      (permission === 'media' || permission === 'display-capture')
+    ) {
+      callback(true);
+      return;
+    }
     callback(false);
   });
 
   if (isShellSession) {
+    if (shellUrl && getActiveTabFrame) {
+      ses.setDisplayMediaRequestHandler((request, callback) => {
+        if (!isTrustedShellSender(request.frame?.url, shellUrl)) {
+          callback(null);
+          return;
+        }
+        const frame = getActiveTabFrame();
+        if (!frame) {
+          callback(null);
+          return;
+        }
+        callback({ video: frame, audio: frame, enableLocalEcho: true });
+      });
+    }
+
     ses.webRequest.onHeadersReceived((details, callback) => {
       callback({
         responseHeaders: {

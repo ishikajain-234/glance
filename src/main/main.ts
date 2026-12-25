@@ -4,7 +4,9 @@ import { app, BaseWindow, ipcMain, Menu, session, WebContentsView } from 'electr
 import { TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
+import { runGeminiTurn, transcribeAudioWav } from './ai';
 import { PrivacyShield } from './privacy';
+import { redactPii } from './redact';
 import { askOrSummarizePage, buildConsentPreview, researchAcrossTabs } from './research';
 import { ResourceMonitor } from './resources';
 import {
@@ -16,10 +18,12 @@ import {
 } from './security';
 import { SettingsStore } from './settings';
 import { TabManager } from './tabs';
+import { routeVoiceTranscript } from './voice';
 
 const TITLEBAR_HEIGHT = 42; // macOS traffic lights + Glance title/controls
 const SIDEBAR_WIDTH = 244;  // Arc-style collapsible left tab & URL sidebar
 const STATUS_HEIGHT = 28;   // bottom status bar
+const CAPTION_HEIGHT = 54;  // live captions strip when enabled
 const PANEL_WIDTH = 360;    // collapsible right AI side panel
 const FRAME_GAP = 8;        // outer inset around rounded web viewport
 
@@ -42,17 +46,19 @@ let resources: ResourceMonitor | null = null;
 let agent: AgentController | null = null;
 let sidebarOpen = true;
 let panelOpen = false;
+let captionsOpen = false;
 
 function getContentRect(): Electron.Rectangle {
   if (!mainWindow) return { x: SIDEBAR_WIDTH + FRAME_GAP, y: TITLEBAR_HEIGHT, width: 1000, height: 740 };
   const { width, height } = mainWindow.getContentBounds();
   const left = sidebarOpen ? SIDEBAR_WIDTH + FRAME_GAP : FRAME_GAP;
   const right = panelOpen ? PANEL_WIDTH + FRAME_GAP : FRAME_GAP;
+  const bottomReserved = STATUS_HEIGHT + (captionsOpen ? CAPTION_HEIGHT : 0) + FRAME_GAP;
   return {
     x: left,
     y: TITLEBAR_HEIGHT,
     width: Math.max(260, width - left - right),
-    height: Math.max(120, height - TITLEBAR_HEIGHT - STATUS_HEIGHT - FRAME_GAP),
+    height: Math.max(120, height - TITLEBAR_HEIGHT - bottomReserved),
   };
 }
 
@@ -153,6 +159,123 @@ function registerIpc(): void {
     assertTrustedIpc(event, shellUrl);
     panelOpen = Boolean(open);
     layout();
+  });
+
+  ipcMain.handle('ui:set-captions', (event, open: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    captionsOpen = Boolean(open);
+    layout();
+  });
+
+  ipcMain.handle('ai:transcribe', async (event, wavBase64: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof wavBase64 !== 'string' || wavBase64.length === 0 || wavBase64.length > 10_000_000) {
+      throw new Error('Invalid audio payload');
+    }
+    return transcribeAudioWav({
+      apiKey: settings?.getApiKey() ?? '',
+      wavBase64,
+    });
+  });
+
+  ipcMain.handle('ai:summarize-transcript', async (event, transcript: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof transcript !== 'string' || !transcript.trim()) {
+      throw new Error('No caption transcript to summarize yet.');
+    }
+    const clean = redactPii(transcript.slice(0, 8000));
+    const res = await runGeminiTurn({
+      apiKey: settings?.getApiKey() ?? '',
+      task: 'summarize',
+      systemInstruction: 'Summarize this live audio transcript into 4 concise bullet points.',
+      input: clean.text,
+      maxOutputTokens: 500,
+    });
+    return {
+      model: res.model,
+      answer: res.text || '(No summary)',
+      tokens: res.tokens,
+      redactedCount: clean.counts.emails + clean.counts.phones + clean.counts.cards,
+      injectionWarning: null,
+      sources: [],
+    };
+  });
+
+  ipcMain.handle('voice:command', async (event, wavBase64: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof wavBase64 !== 'string' || wavBase64.length === 0 || wavBase64.length > 10_000_000) {
+      throw new Error('Invalid voice audio payload');
+    }
+
+    const stt = await transcribeAudioWav({
+      apiKey: settings?.getApiKey() ?? '',
+      wavBase64,
+    });
+    const transcript = stt.text.trim();
+    if (!transcript) {
+      return {
+        transcript: '',
+        route: 'silence',
+        reply: 'No speech detected.',
+        tokens: stt.tokens,
+      };
+    }
+
+    const action = routeVoiceTranscript(transcript);
+    if (action.kind === 'browser') {
+      if (action.command === 'back') tabManager?.back();
+      else if (action.command === 'forward') tabManager?.forward();
+      else if (action.command === 'reload') tabManager?.reload();
+      else if (action.command === 'new_tab') tabManager?.create(undefined, 'normal');
+      else if (action.command === 'private_tab') tabManager?.create(undefined, 'private');
+      else if (action.command === 'close_tab') {
+        const id = tabManager?.getActiveTabId();
+        if (id) tabManager?.close(id);
+      } else if (action.command === 'stop_agent') {
+        agent?.stop();
+      }
+      return {
+        transcript,
+        route: `browser:${action.command} (0 LLM tokens)`,
+        reply: `Done: ${action.command.replace('_', ' ')}`,
+        tokens: stt.tokens,
+      };
+    }
+
+    if (action.kind === 'quick_open') {
+      tabManager?.navigate(action.url);
+      return {
+        transcript,
+        route: 'quick_open (0 LLM tokens)',
+        reply: `Opening ${action.url}`,
+        tokens: stt.tokens,
+      };
+    }
+
+    if (action.kind === 'summarize' || action.kind === 'ask') {
+      const active = tabManager?.getActiveWebContents();
+      if (!active) throw new Error('No active tab');
+      const res = await askOrSummarizePage({
+        wc: active.wc,
+        tabId: active.tabId,
+        apiKey: settings?.getApiKey() ?? '',
+        question: action.kind === 'ask' ? action.question : null,
+      });
+      return {
+        transcript,
+        route: `${res.model} (${action.kind})`,
+        reply: res.answer,
+        tokens: stt.tokens + res.tokens,
+      };
+    }
+
+    agent?.start(action.goal);
+    return {
+      transcript,
+      route: 'agent (gemini-4-hydrogen)',
+      reply: `Started agent for: "${action.goal}"`,
+      tokens: stt.tokens,
+    };
   });
 
   ipcMain.handle('settings:set-api-key', (event, payload: unknown) => {
@@ -322,7 +445,13 @@ async function createBrowserWindow(): Promise<void> {
   });
   shield.setEnabled(saved.shieldEnabled);
 
-  hardenSession(session.defaultSession, true, appName);
+  hardenSession(
+    session.defaultSession,
+    true,
+    appName,
+    shellUrl,
+    () => tabManager?.getActiveWebContents()?.wc.mainFrame ?? null
+  );
 
   installWebContentsGuards(
     app,

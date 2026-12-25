@@ -69,6 +69,19 @@ export interface AgentState {
   finalAnswer: string | null;
 }
 
+export interface TranscribeResult {
+  model: string;
+  text: string;
+  tokens: number;
+}
+
+export interface VoiceCommandResult {
+  transcript: string;
+  route: string;
+  reply: string;
+  tokens: number;
+}
+
 export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;

@@ -3,13 +3,14 @@
  * plus task-based model orchestration so Glance picks the right model per job.
  */
 
-export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research';
+export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research' | 'transcribe';
 
 export const MODEL_BY_TASK: Record<AiTaskKind, string> = {
   ask: 'gemini-3.5-flash-lite',     // fast & low-cost for single-page Q&A
   summarize: 'gemini-3.5-flash-lite', // fast & low-cost for page summaries
   agent: 'gemini-4-hydrogen',       // balanced tool-calling & reasoning for browser actions
   research: 'gemini-4-neon',        // frontier synthesis across multiple tabs
+  transcribe: 'gemini-transcribe-1',  // dedicated STT (v1beta) with smart formatting
 };
 
 export function selectModelForTask(task: AiTaskKind): string {
@@ -122,4 +123,54 @@ export async function runGeminiTurn(params: {
   }
 
   return parseInteractionResponse(json, model);
+}
+
+/**
+ * Transcribes a compact 16kHz mono WAV clip using `gemini-transcribe-1` (`v1beta`).
+ * Uses `store: false` and `mode: "smart"` for clean, disfluency-free captions.
+ */
+export async function transcribeAudioWav(params: {
+  apiKey: string;
+  wavBase64: string;
+  languageHint?: string;
+}): Promise<{ model: string; text: string; tokens: number }> {
+  if (!params.apiKey) {
+    throw new Error('Missing Gemini API key. Open Key in the AI panel to add one.');
+  }
+
+  const model = selectModelForTask('transcribe');
+  const transcriptionConfig: Record<string, unknown> = { mode: 'smart' };
+  if (params.languageHint) {
+    transcriptionConfig.language_codes = [params.languageHint];
+  }
+
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': params.apiKey,
+    },
+    body: JSON.stringify({
+      model,
+      store: false,
+      input: [
+        {
+          type: 'audio',
+          data: params.wavBase64,
+          mime_type: 'audio/wav',
+        },
+      ],
+      generation_config: {
+        transcription_config: transcriptionConfig,
+      },
+    }),
+  });
+
+  const json = (await response.json()) as InteractionApiResponse;
+  if (!response.ok) {
+    throw new Error(json.error?.message || `Gemini Transcribe HTTP ${response.status}`);
+  }
+
+  const parsed = parseInteractionResponse(json, model);
+  return { model, text: parsed.text, tokens: parsed.tokens };
 }

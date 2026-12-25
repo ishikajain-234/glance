@@ -124,6 +124,21 @@ This document grows after every milestone so you understand **every file and lin
 - `BaseWindow` uses `titleBarStyle: 'hiddenInset'` with `trafficLightPosition` so macOS window buttons sit inside our 42px draggable header (`-webkit-app-region: drag`).
 - Each web tab `WebContentsView` calls `view.setBorderRadius(12)` and sits inside an inset frame between the collapsible left sidebar (`244px`, `Cmd+S`) and collapsible right AI panel (`360px`, `Cmd+J`).
 
+---
+
+## Live Captions & Token-Optimal Voice Agent
+
+### 1. Shared Audio Pipeline & Local VAD (`src/shared/audio.ts`, `src/renderer/audio-capture.ts`)
+- **Silence Gate (Client-side VAD)**: Before sending any audio to Gemini, `isSpeechPresent()` computes the RMS energy of the PCM buffer. Silent windows are dropped locally — **0 network calls, 0 API tokens**.
+- **6× Compression**: Audio from Web Audio (`48kHz`) is downsampled to `16kHz` mono 16-bit PCM (`downsampleTo16k`) and wrapped in a 44-byte `audio/wav` header (`encodeWav16k`).
+- **Tab Audio Loopback (`setDisplayMediaRequestHandler` in `security.ts`)**: Only our trusted local shell URL is permitted `media` and `display-capture` permissions; all remote web tabs remain strictly deny-by-default. Electron binds `getDisplayMedia()` directly to `activeTab.webContents.mainFrame` with `enableLocalEcho: true` so videos keep playing while captions transcribe.
+
+### 2. Model Orchestration & Zero-Token Voice Routing (`src/main/ai.ts`, `src/main/voice.ts`)
+- Speech-to-text uses **`gemini-transcribe-1`** (`v1beta`, `mode: "smart"`, `store: false`).
+- `routeVoiceTranscript()` routes deterministic browser commands (`"go back"`, `"new tab"`, `"open gmail"`) locally with **0 LLM tokens**; single-page questions/summaries go to `gemini-3.5-flash-lite`; only multi-step goals invoke `gemini-4-hydrogen` in the isolated agent tab.
+- Spoken replies use the browser's built-in `window.speechSynthesis` (**0 TTS tokens**).
+
+
 
 
 
