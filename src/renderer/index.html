@@ -7,34 +7,58 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <nav class="tabstrip" aria-label="Browser tabs">
-      <div id="tab-list" class="tab-list"></div>
-      <div class="tab-actions">
-        <button id="new-tab-btn" type="button" title="New Tab (Cmd+T)">+</button>
-        <button id="new-private-btn" type="button" title="New Private Tab (Cmd+Shift+N)">+🕶</button>
+    <div class="shell">
+      <div class="top-chrome">
+        <nav class="tabstrip" aria-label="Browser tabs">
+          <div id="tab-list" class="tab-list"></div>
+          <div class="tab-actions">
+            <button id="new-tab-btn" type="button" title="New Tab (Cmd+T)">+</button>
+            <button id="new-private-btn" type="button" title="New Private Tab (Cmd+Shift+N)">+🕶</button>
+          </div>
+        </nav>
+        <header class="toolbar">
+          <div class="nav-buttons">
+            <button id="back-btn" type="button" title="Back" disabled>←</button>
+            <button id="fwd-btn" type="button" title="Forward" disabled>→</button>
+            <button id="reload-btn" type="button" title="Reload">⟳</button>
+          </div>
+          <form id="url-form" class="url-form">
+            <input
+              id="url-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search or enter a URL"
+            />
+          </form>
+          <select id="engine-select" class="engine-select" title="Search engine">
+            <option value="brave">Brave</option>
+            <option value="duckduckgo">DDG</option>
+            <option value="google">Google</option>
+          </select>
+          <button id="shield-btn" type="button" class="badge" title="Toggle ad/tracker shield">
+            🛡 0
+          </button>
+        </header>
       </div>
-    </nav>
-    <header class="toolbar">
-      <div class="nav-buttons">
-        <button id="back-btn" type="button" title="Back" disabled>←</button>
-        <button id="fwd-btn" type="button" title="Forward" disabled>→</button>
-        <button id="reload-btn" type="button" title="Reload">⟳</button>
-      </div>
-      <form id="url-form" class="url-form">
-        <input
-          id="url-input"
-          type="text"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="Search or enter a URL"
-        />
-      </form>
-      <select id="engine-select" class="engine-select" title="Search engine">
-        <option value="duckduckgo">DDG</option>
-        <option value="google">Google</option>
-      </select>
-      <span id="status-badge" class="badge">🛡 Sandboxed</span>
-    </header>
+
+      <div class="workspace-spacer"></div>
+
+      <footer class="statusbar">
+        <span id="status-privacy">🛡 Total blocked: 0</span>
+        <span id="status-load">⚡ —</span>
+        <span id="status-ram">RAM: —</span>
+        <label class="sleep-control">
+          Sleep idle tabs:
+          <select id="sleep-select">
+            <option value="1">1m (demo)</option>
+            <option value="5">5m</option>
+            <option value="10">10m</option>
+            <option value="0">Off</option>
+          </select>
+        </label>
+      </footer>
+    </div>
     <script type="module" src="../../dist/renderer/ui.js"></script>
   </body>
 </html>

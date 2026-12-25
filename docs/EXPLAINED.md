@@ -70,6 +70,29 @@ This document grows after every milestone so you understand **every file and lin
 ### 5. Real-world login & startup-speed fixes (`cleanUserAgent`, OAuth popups, `home.html`)
 - **Why Google/YouTube login failed at first:** Electron's default User-Agent contains `Electron/45.8.2` (and `glance/0.1.0`). Google Accounts (`accounts.google.com`) blocks login requests advertising `Electron/`. `cleanUserAgent()` strips both tokens so sessions present a clean Chromium User-Agent.
 - **Why OAuth popups need `action: 'allow'`:** "Sign in with Google" popups often open `about:blank` or a sized window and talk back to the tab via `window.opener`. Denying them breaks login. Instead, `setWindowOpenHandler` allows sized popups and `about:blank` **only** with `overrideBrowserWindowOptions: { webPreferences: webTabPreferences(partition) }` — preserving the sandbox, `nodeIntegration: false`, and no preload.
-- **Why new tabs load local `home.html`:** Fetching an external search site on every new tab adds 1–2 seconds of network latency. Loading a local CSP-protected `home.html` (with zero preload and zero Node access) makes startup and `Cmd+T` instant, and you can toggle between DuckDuckGo and Google in the toolbar.
+- **Why new tabs load local `home.html`:** Fetching an external search site on every new tab adds 1–2 seconds of network latency. Loading a local CSP-protected `home.html` (with zero preload and zero Node access) makes startup and `Cmd+T` instant, and you can toggle between Brave Search, DuckDuckGo, and Google in the toolbar.
+
+---
+
+## Day 3: Latency Fixes, Privacy Shield, Keychain Settings & Resource Monitor
+
+### 1. Latency optimizations (`src/shared/url.ts`, `src/main/tabs.ts`)
+- **`session.preconnect({ url: searchOrigin(engine), numSockets: 2 })`**: Runs as soon as a tab session starts (and when you switch engines). While you type in `home.html` or the address bar, Chromium warms up DNS + TCP + TLS sockets in the background.
+- **Brave Search default + switcher**: Brave Search is privacy-first with fast global CDN edge nodes, while DDG and Google remain 1 click away.
+- **Load-time `ms` measurement**: `did-start-loading` → `did-stop-loading` measures real page load time in the bottom status bar so you can compare before/after blocking trackers.
+
+### 2. Privacy Shield (`src/main/privacy.ts` + `data/trackers.txt`)
+- **`isTrackerDomain(host, trackers)`**: Walks parent labels right-to-left (`pixel.ads.doubleclick.net` → `ads.doubleclick.net` → `doubleclick.net`) in `O(labels)` time using a `Set<string>`.
+- **`isThirdPartyRequest(requestUrl, pageUrl)`** + `resourceType !== 'mainFrame'`: Only blocks third-party tracker subresources (ads/analytics), never main-frame navigations or first-party assets.
+- **WebRTC IP leak protection**: Every tab calls `wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')` so WebRTC cannot expose your local LAN IP.
+
+### 3. Encrypted Settings (`src/main/settings.ts`)
+- Persists search engine, shield toggle, and sleep timeout in `app.getPath('userData')/glance-settings.json`.
+- API keys (used on Day 4) are encrypted via Electron's **`safeStorage`** (macOS Keychain) and stored as base64 ciphertext — never plain text.
+
+### 4. Tab Sleeping & Real RAM Meter (`src/main/resources.ts`)
+- **`pickTabsToSleep`**: Every 15 seconds checks idle tabs past `sleepMinutes`, skipping the active tab, agent tabs, audible tabs (`isCurrentlyAudible()`), and already sleeping tabs.
+- **Real process destruction**: Calling `wc.close()` destroys the tab's Chromium renderer process (unlike simple JS throttling), freeing real RAM. Right before closing it, `ResourceMonitor` records that PID's measured `workingSetSize` from `app.getAppMetrics()` so the status bar reports **measured** MB freed. Clicking a sleeping `💤` tab recreates its `WebContentsView` and reloads its saved URL.
+
 
 

@@ -6,11 +6,26 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 86px;
+  height: 100%;
   overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
   background: #14161a;
   color: #e6e9ef;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.top-chrome {
+  height: 86px;
+  flex-shrink: 0;
+}
+
+.workspace-spacer {
+  flex: 1;
 }
 
 .tabstrip {
@@ -63,6 +78,11 @@ body {
   background: #1d1829;
   border-color: #46356b;
   color: #e9ddff;
+}
+
+.tab.sleeping {
+  opacity: 0.65;
+  font-style: italic;
 }
 
 .tab-title {
@@ -175,16 +195,52 @@ body {
 
 .badge {
   font-size: 12px;
-  padding: 4px 10px;
+  padding: 5px 10px;
   border-radius: 999px;
   background: #1b2822;
   color: #7ee2b8;
   border: 1px solid #284737;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.badge.off {
+  background: #2a1d1d;
+  color: #f2a1a1;
+  border-color: #5a2e2e;
 }
 
 .badge.private {
   background: #251b38;
   color: #d6b8ff;
   border-color: #523b80;
+}
+
+.statusbar {
+  height: 26px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 12px;
+  background: #0d0f12;
+  border-top: 1px solid #22262e;
+  font-size: 11.5px;
+  color: #9ba3b4;
+}
+
+.sleep-control {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sleep-control select {
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid #2c313c;
+  background: #181b21;
+  color: #d6dbe5;
+  font-size: 11px;
 }

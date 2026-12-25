@@ -1,14 +1,23 @@
 import { pathToFileURL } from 'node:url';
 import { BaseWindow, session, WebContentsView } from 'electron';
-import { BrowserState, TabInfo, TabMode } from '../shared/types';
-import { SearchEngine, toUrl } from '../shared/url';
+import { BrowserState, ResourceSummary, TabInfo, TabMode } from '../shared/types';
+import { SearchEngine, searchOrigin, toUrl } from '../shared/url';
+import type { PrivacyShield } from './privacy';
+import type { SleepCandidate } from './resources';
 import { hardenSession, webTabPreferences } from './security';
 
 interface ManagedTab {
   id: string;
   mode: TabMode;
   partition: string;
-  view: WebContentsView;
+  view: WebContentsView | null;
+  savedUrl: string;
+  savedTitle: string;
+  isSleeping: boolean;
+  lastActiveAt: number;
+  blockedCount: number;
+  loadStartedAt: number | null;
+  loadMs: number | null;
 }
 
 /**
@@ -40,49 +49,60 @@ export function nextActiveTabId(
 export class TabManager {
   private readonly tabs = new Map<string, ManagedTab>();
   private readonly order: string[] = [];
-  private readonly hardenedPartitions = new Set<string>();
+  private readonly preparedPartitions = new Set<string>();
   private readonly homeFileUrl: string;
   private activeTabId: string | null = null;
-  private searchEngine: SearchEngine = 'duckduckgo';
+  private searchEngine: SearchEngine;
   private counter = 0;
+  private getResourcesSummary: () => ResourceSummary = () => ({
+    totalRamMb: 0,
+    savedRamMb: 0,
+    sleepingCount: 0,
+    sleepMinutes: 10,
+  });
 
   constructor(
     private readonly win: BaseWindow,
     private readonly appName: string,
     private readonly homeHtmlPath: string,
+    initialEngine: SearchEngine,
+    private readonly shield: PrivacyShield,
     private readonly getContentRect: () => Electron.Rectangle,
-    private readonly onChanged: () => void
+    private readonly onChanged: () => void,
+    private readonly onTabClosed: (id: string) => void
   ) {
     this.homeFileUrl = pathToFileURL(homeHtmlPath).href;
+    this.searchEngine = initialEngine;
+  }
+
+  setResourceSummaryProvider(fn: () => ResourceSummary): void {
+    this.getResourcesSummary = fn;
   }
 
   create(rawUrl?: string, mode: TabMode = 'normal'): string {
     const id = `tab-${++this.counter}`;
     const partition = partitionForTab(id, mode);
 
-    if (!this.hardenedPartitions.has(partition)) {
-      hardenSession(session.fromPartition(partition), false, this.appName);
-      this.hardenedPartitions.add(partition);
-    }
+    const tab: ManagedTab = {
+      id,
+      mode,
+      partition,
+      view: null,
+      savedUrl: rawUrl && rawUrl.trim().length > 0 ? toUrl(rawUrl, this.searchEngine) : '',
+      savedTitle: mode === 'private' ? 'Private Tab' : 'New Tab',
+      isSleeping: false,
+      lastActiveAt: Date.now(),
+      blockedCount: 0,
+      loadStartedAt: null,
+      loadMs: null,
+    };
 
-    const view = new WebContentsView({ webPreferences: webTabPreferences(partition) });
-    const tab: ManagedTab = { id, mode, partition, view };
     this.tabs.set(id, tab);
     this.order.push(id);
-
-    const wc = view.webContents;
-    wc.on('did-navigate', this.onChanged);
-    wc.on('did-navigate-in-page', this.onChanged);
-    wc.on('page-title-updated', this.onChanged);
-    wc.on('did-start-loading', this.onChanged);
-    wc.on('did-stop-loading', this.onChanged);
+    tab.view = this.createViewForTab(tab);
 
     this.activate(id);
-    if (rawUrl && rawUrl.trim().length > 0) {
-      void wc.loadURL(toUrl(rawUrl, this.searchEngine));
-    } else {
-      void wc.loadFile(this.homeHtmlPath, { query: { engine: this.searchEngine, mode } });
-    }
+    this.loadInitialContent(tab);
     return id;
   }
 
@@ -93,14 +113,38 @@ export class TabManager {
     if (this.activeTabId && this.activeTabId !== id) {
       const prev = this.tabs.get(this.activeTabId);
       if (prev) {
-        this.win.contentView.removeChildView(prev.view);
+        prev.lastActiveAt = Date.now();
+        if (prev.view) this.win.contentView.removeChildView(prev.view);
       }
     }
 
+    if (next.isSleeping || !next.view) {
+      next.isSleeping = false;
+      next.view = this.createViewForTab(next);
+      this.loadInitialContent(next);
+    }
+
+    next.lastActiveAt = Date.now();
     this.activeTabId = id;
     this.win.contentView.addChildView(next.view);
     next.view.setBounds(this.getContentRect());
     this.onChanged();
+  }
+
+  sleep(id: string): void {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.isSleeping || !tab.view || id === this.activeTabId) return;
+
+    const wc = tab.view.webContents;
+    const currentUrl = wc.getURL();
+    tab.savedUrl = currentUrl.startsWith(this.homeFileUrl) ? '' : currentUrl;
+    tab.savedTitle = tab.savedUrl ? wc.getTitle() || tab.savedTitle : tab.savedTitle;
+    tab.isSleeping = true;
+    tab.loadStartedAt = null;
+
+    this.win.contentView.removeChildView(tab.view);
+    wc.close();
+    tab.view = null;
   }
 
   close(id: string): void {
@@ -109,9 +153,12 @@ export class TabManager {
 
     const nextId = nextActiveTabId(this.order, id, this.activeTabId);
 
-    this.win.contentView.removeChildView(tab.view);
-    tab.view.webContents.close();
+    if (tab.view) {
+      this.win.contentView.removeChildView(tab.view);
+      tab.view.webContents.close();
+    }
     this.tabs.delete(id);
+    this.onTabClosed(id);
 
     const idx = this.order.indexOf(id);
     if (idx !== -1) this.order.splice(idx, 1);
@@ -127,35 +174,42 @@ export class TabManager {
 
   layout(): void {
     const active = this.activeTab();
-    if (active) {
+    if (active?.view) {
       active.view.setBounds(this.getContentRect());
     }
   }
 
   navigate(rawInput: string): void {
     const active = this.activeTab();
-    if (!active) return;
+    if (!active?.view) return;
+    active.blockedCount = 0;
     void active.view.webContents.loadURL(toUrl(rawInput, this.searchEngine));
   }
 
   back(): void {
-    const wc = this.activeTab()?.view.webContents;
+    const wc = this.activeTab()?.view?.webContents;
     if (wc?.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
   }
 
   forward(): void {
-    const wc = this.activeTab()?.view.webContents;
+    const wc = this.activeTab()?.view?.webContents;
     if (wc?.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
   }
 
   reload(): void {
-    this.activeTab()?.view.webContents.reload();
+    const active = this.activeTab();
+    if (!active?.view) return;
+    active.blockedCount = 0;
+    active.view.webContents.reload();
   }
 
   setSearchEngine(engine: SearchEngine): void {
     this.searchEngine = engine;
+    for (const partition of this.preparedPartitions) {
+      this.preconnectSearch(session.fromPartition(partition));
+    }
     const active = this.activeTab();
-    if (active && active.view.webContents.getURL().startsWith(this.homeFileUrl)) {
+    if (active?.view && active.view.webContents.getURL().startsWith(this.homeFileUrl)) {
       void active.view.webContents.loadFile(this.homeHtmlPath, {
         query: { engine: this.searchEngine, mode: active.mode },
       });
@@ -163,9 +217,28 @@ export class TabManager {
     this.onChanged();
   }
 
+  incrementBlockedCount(webContentsId: number): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.view && tab.view.webContents.id === webContentsId) {
+        tab.blockedCount += 1;
+        this.onChanged();
+        return;
+      }
+    }
+  }
+
+  getPageUrlByWebContentsId(webContentsId: number): string | undefined {
+    for (const tab of this.tabs.values()) {
+      if (tab.view && tab.view.webContents.id === webContentsId) {
+        return tab.view.webContents.getURL();
+      }
+    }
+    return undefined;
+  }
+
   findTabByWebContentsId(webContentsId: number): { mode: TabMode; partition: string } {
     for (const tab of this.tabs.values()) {
-      if (tab.view.webContents.id === webContentsId) {
+      if (tab.view && tab.view.webContents.id === webContentsId) {
         return { mode: tab.mode, partition: tab.partition };
       }
     }
@@ -176,11 +249,46 @@ export class TabManager {
     return this.activeTabId;
   }
 
+  getSleepCandidates(): SleepCandidate[] {
+    const list: SleepCandidate[] = [];
+    for (const id of this.order) {
+      const tab = this.tabs.get(id);
+      if (!tab) continue;
+      const wc = tab.view?.webContents;
+      list.push({
+        id: tab.id,
+        isActive: tab.id === this.activeTabId,
+        isAgent: tab.mode === 'agent',
+        isAudible: wc ? wc.isCurrentlyAudible() : false,
+        isSleeping: tab.isSleeping,
+        lastActiveAt: tab.lastActiveAt,
+        pid: wc ? wc.getOSProcessId() : null,
+      });
+    }
+    return list;
+  }
+
   getState(): BrowserState {
     const tabs: TabInfo[] = [];
     for (const id of this.order) {
       const tab = this.tabs.get(id);
       if (!tab) continue;
+      if (tab.isSleeping || !tab.view) {
+        tabs.push({
+          id: tab.id,
+          title: tab.savedTitle,
+          url: tab.savedUrl,
+          mode: tab.mode,
+          canGoBack: false,
+          canGoForward: false,
+          isLoading: false,
+          isSleeping: true,
+          blockedCount: tab.blockedCount,
+          loadMs: tab.loadMs,
+        });
+        continue;
+      }
+
       const wc = tab.view.webContents;
       const rawUrl = wc.getURL();
       const isHome = rawUrl.startsWith(this.homeFileUrl);
@@ -196,9 +304,71 @@ export class TabManager {
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
         isLoading: wc.isLoading(),
+        isSleeping: false,
+        blockedCount: tab.blockedCount,
+        loadMs: tab.loadMs,
       });
     }
-    return { tabs, activeTabId: this.activeTabId, searchEngine: this.searchEngine };
+    return {
+      tabs,
+      activeTabId: this.activeTabId,
+      searchEngine: this.searchEngine,
+      shieldEnabled: this.shield.isEnabled(),
+      totalBlocked: this.shield.getTotalBlocked(),
+      resources: this.getResourcesSummary(),
+    };
+  }
+
+  private createViewForTab(tab: ManagedTab): WebContentsView {
+    const ses = session.fromPartition(tab.partition);
+    if (!this.preparedPartitions.has(tab.partition)) {
+      hardenSession(ses, false, this.appName);
+      this.shield.attachToSession(ses, (wcId) => this.getPageUrlByWebContentsId(wcId));
+      this.preconnectSearch(ses);
+      this.preparedPartitions.add(tab.partition);
+    }
+
+    const view = new WebContentsView({ webPreferences: webTabPreferences(tab.partition) });
+    const wc = view.webContents;
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+
+    wc.on('did-start-loading', () => {
+      tab.loadStartedAt = Date.now();
+      this.onChanged();
+    });
+    wc.on('did-stop-loading', () => {
+      if (tab.loadStartedAt !== null) {
+        tab.loadMs = Date.now() - tab.loadStartedAt;
+        tab.loadStartedAt = null;
+      }
+      this.onChanged();
+    });
+    wc.on('did-navigate', () => {
+      tab.blockedCount = 0;
+      this.onChanged();
+    });
+    wc.on('did-navigate-in-page', this.onChanged);
+    wc.on('page-title-updated', this.onChanged);
+    return view;
+  }
+
+  private loadInitialContent(tab: ManagedTab): void {
+    if (!tab.view) return;
+    if (tab.savedUrl) {
+      void tab.view.webContents.loadURL(tab.savedUrl);
+    } else {
+      void tab.view.webContents.loadFile(this.homeHtmlPath, {
+        query: { engine: this.searchEngine, mode: tab.mode },
+      });
+    }
+  }
+
+  private preconnectSearch(ses: Electron.Session): void {
+    try {
+      ses.preconnect({ url: searchOrigin(this.searchEngine), numSockets: 2 });
+    } catch {
+      // Preconnect is an optimization; ignore if session is not ready
+    }
   }
 
   private activeTab(): ManagedTab | undefined {

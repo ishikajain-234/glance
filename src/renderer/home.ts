@@ -1,5 +1,6 @@
 const params = new URLSearchParams(window.location.search);
-const engine = params.get('engine') === 'google' ? 'google' : 'duckduckgo';
+const engineParam = params.get('engine');
+const engine = engineParam === 'google' || engineParam === 'duckduckgo' ? engineParam : 'brave';
 const isPrivate = params.get('mode') === 'private';
 
 const modeNote = document.getElementById('mode-note') as HTMLParagraphElement;
@@ -16,8 +17,13 @@ function resolveTarget(raw: string): string {
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (!/\s/.test(trimmed) && /^localhost(:\d+)?(\/.*)?$/i.test(trimmed)) return `http://${trimmed}`;
   if (!/\s/.test(trimmed) && /^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(trimmed)) return `https://${trimmed}`;
-  const base = engine === 'google' ? 'https://www.google.com/search?q=' : 'https://duckduckgo.com/?q=';
-  return `${base}${encodeURIComponent(trimmed)}`;
+
+  const bases = {
+    brave: 'https://search.brave.com/search?q=',
+    duckduckgo: 'https://duckduckgo.com/?q=',
+    google: 'https://www.google.com/search?q=',
+  };
+  return `${bases[engine]}${encodeURIComponent(trimmed)}`;
 }
 
 form.addEventListener('submit', (event) => {

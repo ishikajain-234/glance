@@ -1,5 +1,5 @@
 type TabMode = 'normal' | 'private' | 'agent';
-type SearchEngine = 'duckduckgo' | 'google';
+type SearchEngine = 'brave' | 'duckduckgo' | 'google';
 
 interface TabInfo {
   id: string;
@@ -9,12 +9,25 @@ interface TabInfo {
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
+  isSleeping: boolean;
+  blockedCount: number;
+  loadMs: number | null;
+}
+
+interface ResourceSummary {
+  totalRamMb: number;
+  savedRamMb: number;
+  sleepingCount: number;
+  sleepMinutes: number;
 }
 
 interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
   searchEngine: SearchEngine;
+  shieldEnabled: boolean;
+  totalBlocked: number;
+  resources: ResourceSummary;
 }
 
 interface GlanceBridge {
@@ -26,6 +39,8 @@ interface GlanceBridge {
   forward(): Promise<void>;
   reload(): Promise<void>;
   setSearchEngine(engine: SearchEngine): Promise<void>;
+  toggleShield(): Promise<void>;
+  setSleepMinutes(minutes: number): Promise<void>;
   getState(): Promise<BrowserState>;
   onStateChange(listener: (state: BrowserState) => void): () => void;
   onFocusAddressBar(listener: () => void): () => void;
@@ -46,7 +61,11 @@ const reloadBtn = document.getElementById('reload-btn') as HTMLButtonElement;
 const urlForm = document.getElementById('url-form') as HTMLFormElement;
 const urlInput = document.getElementById('url-input') as HTMLInputElement;
 const engineSelect = document.getElementById('engine-select') as HTMLSelectElement;
-const statusBadge = document.getElementById('status-badge') as HTMLSpanElement;
+const shieldBtn = document.getElementById('shield-btn') as HTMLButtonElement;
+const statusPrivacy = document.getElementById('status-privacy') as HTMLSpanElement;
+const statusLoad = document.getElementById('status-load') as HTMLSpanElement;
+const statusRam = document.getElementById('status-ram') as HTMLSpanElement;
+const sleepSelect = document.getElementById('sleep-select') as HTMLSelectElement;
 
 function focusUrlBar(): void {
   urlInput.focus();
@@ -57,10 +76,18 @@ function render(state: BrowserState): void {
   tabList.replaceChildren();
   for (const tab of state.tabs) {
     const el = document.createElement('div');
-    el.className = 'tab' + (tab.id === state.activeTabId ? ' active' : '') + (tab.mode === 'private' ? ' private' : '');
+    el.className =
+      'tab' +
+      (tab.id === state.activeTabId ? ' active' : '') +
+      (tab.mode === 'private' ? ' private' : '') +
+      (tab.isSleeping ? ' sleeping' : '');
     el.addEventListener('click', () => void window.glance.activateTab(tab.id));
 
-    if (tab.mode === 'private') {
+    if (tab.isSleeping) {
+      const zzz = document.createElement('span');
+      zzz.textContent = '💤';
+      el.appendChild(zzz);
+    } else if (tab.mode === 'private') {
       const icon = document.createElement('span');
       icon.textContent = '🕶';
       el.appendChild(icon);
@@ -90,14 +117,33 @@ function render(state: BrowserState): void {
   fwdBtn.disabled = !active?.canGoForward;
   reloadBtn.textContent = active?.isLoading ? '…' : '⟳';
   engineSelect.value = state.searchEngine;
+  sleepSelect.value = String(state.resources.sleepMinutes);
 
   if (active && document.activeElement !== urlInput) {
     urlInput.value = active.url;
   }
 
   const isPrivate = active?.mode === 'private';
-  statusBadge.textContent = isPrivate ? '🕶 Private (RAM only)' : '🛡 Sandboxed';
-  statusBadge.className = isPrivate ? 'badge private' : 'badge';
+  const blockedHere = active?.blockedCount ?? 0;
+  if (!state.shieldEnabled) {
+    shieldBtn.textContent = '🛡 Off';
+    shieldBtn.className = 'badge off';
+  } else if (isPrivate) {
+    shieldBtn.textContent = `🕶 Private · 🛡 ${blockedHere}`;
+    shieldBtn.className = 'badge private';
+  } else {
+    shieldBtn.textContent = `🛡 ${blockedHere}`;
+    shieldBtn.className = 'badge';
+  }
+
+  statusPrivacy.textContent = `🛡 Blocked: ${state.totalBlocked}`;
+  statusLoad.textContent = active?.loadMs != null ? `⚡ ${active.loadMs} ms` : '⚡ —';
+  const { totalRamMb, savedRamMb, sleepingCount } = state.resources;
+  statusRam.textContent =
+    sleepingCount > 0
+      ? `RAM: ${totalRamMb} MB · 💤 ${sleepingCount} sleeping (~${savedRamMb} MB freed)`
+      : `RAM: ${totalRamMb} MB`;
+
   document.title = active?.title ? `${active.title} — Glance` : 'Glance';
 }
 
@@ -111,8 +157,16 @@ urlForm.addEventListener('submit', (event) => {
 });
 
 engineSelect.addEventListener('change', () => {
-  const engine = engineSelect.value === 'google' ? 'google' : 'duckduckgo';
+  const val = engineSelect.value;
+  const engine: SearchEngine = val === 'google' || val === 'duckduckgo' ? val : 'brave';
   void window.glance.setSearchEngine(engine);
+});
+
+shieldBtn.addEventListener('click', () => void window.glance.toggleShield());
+
+sleepSelect.addEventListener('change', () => {
+  const mins = Number(sleepSelect.value);
+  if (Number.isFinite(mins)) void window.glance.setSleepMinutes(mins);
 });
 
 backBtn.addEventListener('click', () => void window.glance.back());

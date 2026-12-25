@@ -1,0 +1,116 @@
+import fs from 'node:fs';
+import type { Session } from 'electron';
+
+/**
+ * Pure helper: parses a newline-delimited tracker domain list, ignoring comments and empty lines.
+ */
+export function parseTrackerList(rawText: string): Set<string> {
+  const set = new Set<string>();
+  for (const line of rawText.split(/\r?\n/)) {
+    const clean = line.trim().toLowerCase();
+    if (!clean || clean.startsWith('#')) continue;
+    set.add(clean);
+  }
+  return set;
+}
+
+/**
+ * Pure helper: checks whether `host` or any of its parent domains is in `trackers`.
+ * Example: `pixel.ads.doubleclick.net` -> checks `pixel.ads.doubleclick.net`, `ads.doubleclick.net`, `doubleclick.net`.
+ * Runs in O(number of domain labels).
+ */
+export function isTrackerDomain(host: string, trackers: Set<string>): boolean {
+  const clean = host.toLowerCase().replace(/\.$/, '');
+  if (!clean) return false;
+  const parts = clean.split('.');
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (trackers.has(parts.slice(i).join('.'))) return true;
+  }
+  return false;
+}
+
+/**
+ * Extracts a coarse site key (last two labels, e.g. `youtube.com`) for third-party comparison.
+ */
+function siteBase(host: string): string {
+  const parts = host.toLowerCase().split('.').filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join('.') : host.toLowerCase();
+}
+
+/**
+ * Pure helper: returns true when `requestUrl` goes to a different site than `pageUrl`.
+ */
+export function isThirdPartyRequest(requestUrl: string, pageUrl: string | undefined): boolean {
+  if (!pageUrl) return true;
+  try {
+    const reqHost = new URL(requestUrl).hostname;
+    const pageHost = new URL(pageUrl).hostname;
+    if (!reqHost || !pageHost) return true;
+    return siteBase(reqHost) !== siteBase(pageHost);
+  } catch {
+    return true;
+  }
+}
+
+export class PrivacyShield {
+  private readonly trackers: Set<string>;
+  private readonly attachedSessions = new WeakSet<Session>();
+  private enabled = true;
+  private totalBlocked = 0;
+
+  constructor(
+    trackerFilePath: string,
+    private readonly onBlocked: (webContentsId: number) => void
+  ) {
+    const raw = fs.readFileSync(trackerFilePath, 'utf8');
+    this.trackers = parseTrackerList(raw);
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  setEnabled(value: boolean): void {
+    this.enabled = value;
+  }
+
+  getTotalBlocked(): number {
+    return this.totalBlocked;
+  }
+
+  getRuleCount(): number {
+    return this.trackers.size;
+  }
+
+  attachToSession(ses: Session, getPageUrlByWcId: (wcId: number) => string | undefined): void {
+    if (this.attachedSessions.has(ses)) return;
+    this.attachedSessions.add(ses);
+
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      if (!this.enabled || details.resourceType === 'mainFrame') {
+        callback({});
+        return;
+      }
+
+      let reqHost = '';
+      try {
+        reqHost = new URL(details.url).hostname;
+      } catch {
+        callback({});
+        return;
+      }
+
+      const wcId = details.webContentsId ?? -1;
+      const pageUrl = wcId > 0 ? getPageUrlByWcId(wcId) : details.referrer;
+
+      if (isThirdPartyRequest(details.url, pageUrl) && isTrackerDomain(reqHost, this.trackers)) {
+        this.totalBlocked += 1;
+        if (wcId > 0) this.onBlocked(wcId);
+        callback({ cancel: true });
+        return;
+      }
+
+      callback({});
+    });
+  }
+}

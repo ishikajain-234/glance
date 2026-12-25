@@ -15,10 +15,23 @@ export interface TabInfo {
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
+  isSleeping: boolean;
+  blockedCount: number;
+  loadMs: number | null;
+}
+
+export interface ResourceSummary {
+  totalRamMb: number;
+  savedRamMb: number;
+  sleepingCount: number;
+  sleepMinutes: number;
 }
 
 export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
   searchEngine: SearchEngine;
+  shieldEnabled: boolean;
+  totalBlocked: number;
+  resources: ResourceSummary;
 }

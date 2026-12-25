@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('glance', {
   reload: (): Promise<void> => ipcRenderer.invoke('nav:reload'),
   setSearchEngine: (engine: SearchEngine): Promise<void> =>
     ipcRenderer.invoke('nav:set-engine', engine),
+  toggleShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-shield'),
+  setSleepMinutes: (minutes: number): Promise<void> =>
+    ipcRenderer.invoke('resources:set-sleep', minutes),
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('tabs:state'),
   onStateChange: (listener: (state: BrowserState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => listener(state);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSafeWebUrl, toUrl } from '../src/shared/url';
+import { isSafeWebUrl, searchOrigin, toUrl } from '../src/shared/url';
 import { cleanUserAgent, isTrustedShellSender } from '../src/main/security';
 
 test('isSafeWebUrl allows only http and https', () => {
@@ -17,16 +17,21 @@ test('toUrl normalizes domains, localhost, and search queries safely', () => {
   assert.equal(toUrl('https://github.com/trending'), 'https://github.com/trending');
   assert.equal(
     toUrl('how browsers isolate tabs'),
+    'https://search.brave.com/search?q=how%20browsers%20isolate%20tabs'
+  );
+  assert.equal(
+    toUrl('how browsers isolate tabs', 'duckduckgo'),
     'https://duckduckgo.com/?q=how%20browsers%20isolate%20tabs'
   );
   assert.equal(
     toUrl('how browsers isolate tabs', 'google'),
     'https://www.google.com/search?q=how%20browsers%20isolate%20tabs'
   );
+  assert.equal(searchOrigin('brave'), 'https://search.brave.com');
   // Dangerous schemes must be downgraded to search, never returned as executable URLs
   assert.equal(
     toUrl('javascript:alert(1)'),
-    'https://duckduckgo.com/?q=javascript%3Aalert(1)'
+    'https://search.brave.com/search?q=javascript%3Aalert(1)'
   );
 });
 

@@ -3,12 +3,23 @@
  * Keeping these pure (no Electron imports) lets us test them directly with node:test.
  */
 
-export type SearchEngine = 'duckduckgo' | 'google';
+export type SearchEngine = 'brave' | 'duckduckgo' | 'google';
 
 const SEARCH_BASES: Record<SearchEngine, string> = {
+  brave: 'https://search.brave.com/search?q=',
   duckduckgo: 'https://duckduckgo.com/?q=',
   google: 'https://www.google.com/search?q=',
 };
+
+const SEARCH_ORIGINS: Record<SearchEngine, string> = {
+  brave: 'https://search.brave.com',
+  duckduckgo: 'https://duckduckgo.com',
+  google: 'https://www.google.com',
+};
+
+export function searchOrigin(engine: SearchEngine): string {
+  return SEARCH_ORIGINS[engine];
+}
 
 /**
  * Checks whether a URL uses an allowed web protocol (`http:` or `https:`).
@@ -30,10 +41,10 @@ export function isSafeWebUrl(rawUrl: string): boolean {
  * - Bare domains like `wikipedia.org` get `https://`.
  * - Everything else becomes a search query on the chosen engine.
  */
-export function toUrl(input: string, engine: SearchEngine = 'duckduckgo'): string {
+export function toUrl(input: string, engine: SearchEngine = 'brave'): string {
   const searchBase = SEARCH_BASES[engine];
   const trimmed = input.trim();
-  if (!trimmed) return engine === 'google' ? 'https://www.google.com/' : 'https://duckduckgo.com/';
+  if (!trimmed) return `${SEARCH_ORIGINS[engine]}/`;
 
   if (/^https?:\/\//i.test(trimmed)) {
     return isSafeWebUrl(trimmed) ? trimmed : `${searchBase}${encodeURIComponent(trimmed)}`;
