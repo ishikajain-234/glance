@@ -1,4 +1,4 @@
-import type { App, IpcMainInvokeEvent, Session, WebFrameMain, WebPreferences } from 'electron';
+import type { App, IpcMainInvokeEvent, Session, WebPreferences } from 'electron';
 import { isSafeWebUrl } from '../shared/url';
 
 /**
@@ -6,7 +6,7 @@ import { isSafeWebUrl } from '../shared/url';
  * Blocks remote scripts, inline scripts, and outbound network requests from the UI chrome.
  */
 const SHELL_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: http: data:; connect-src 'none'; object-src 'none'; base-uri 'none'";
 
 /**
  * Strips `Electron/<ver>` and `<appName>/<ver>` from the User-Agent string.
@@ -62,7 +62,6 @@ export function webTabPreferences(partition: string): WebPreferences {
 
 /**
  * Verifies an IPC message came strictly from our local UI shell file URL.
- * Prevents compromised pages or subframes from calling privileged main-process handlers.
  */
 export function isTrustedShellSender(senderUrl: string | undefined, expectedShellUrl: string): boolean {
   if (!senderUrl) return false;
@@ -84,44 +83,13 @@ export function assertTrustedIpc(event: IpcMainInvokeEvent, expectedShellUrl: st
 
 /**
  * Applies deny-by-default permissions, clean User-Agent (for logins), and shell CSP.
- * Only our trusted local shell URL is allowed mic (`media`) and tab-audio (`display-capture`) access.
  */
-export function hardenSession(
-  ses: Session,
-  isShellSession: boolean,
-  appName = 'glance',
-  shellUrl?: string,
-  getActiveTabFrame?: () => WebFrameMain | null
-): void {
-  ses.setPermissionRequestHandler((wc, permission, callback) => {
-    if (
-      isShellSession &&
-      shellUrl &&
-      isTrustedShellSender(wc.getURL(), shellUrl) &&
-      (permission === 'media' || permission === 'display-capture')
-    ) {
-      callback(true);
-      return;
-    }
+export function hardenSession(ses: Session, isShellSession: boolean, appName = 'glance'): void {
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false);
   });
 
   if (isShellSession) {
-    if (shellUrl && getActiveTabFrame) {
-      ses.setDisplayMediaRequestHandler((request, callback) => {
-        if (!isTrustedShellSender(request.frame?.url, shellUrl)) {
-          callback(null);
-          return;
-        }
-        const frame = getActiveTabFrame();
-        if (!frame) {
-          callback(null);
-          return;
-        }
-        callback({ video: frame, audio: frame, enableLocalEcho: true });
-      });
-    }
-
     ses.webRequest.onHeadersReceived((details, callback) => {
       callback({
         responseHeaders: {
@@ -133,7 +101,6 @@ export function hardenSession(
     return;
   }
 
-  // Present standard Chromium UA to websites so Google/YouTube/OAuth logins are not blocked.
   ses.setUserAgent(cleanUserAgent(ses.getUserAgent(), appName));
 }
 
@@ -147,12 +114,10 @@ export function installWebContentsGuards(
   onNewTabUrl: (url: string, sourceWebContentsId: number) => void
 ): void {
   app.on('web-contents-created', (_event, contents) => {
-    // Disallow legacy <webview> embedding
     contents.on('will-attach-webview', (event) => {
       event.preventDefault();
     });
 
-    // Restrict where tabs (and the UI shell) are allowed to navigate
     contents.on('will-navigate', (event, targetUrl) => {
       const currentUrl = contents.getURL();
       const isShell = isTrustedShellSender(currentUrl, shellUrl);
@@ -169,8 +134,6 @@ export function installWebContentsGuards(
       }
     });
 
-    // Route regular links to a new tab, but allow sized OAuth/login popups in a sandboxed child window
-    // so `window.opener` works for "Sign in with Google" and similar auth flows.
     contents.setWindowOpenHandler(({ url, features }) => {
       const isAllowedTarget = url === 'about:blank' || isSafeWebUrl(url);
       if (!isAllowedTarget) return { action: 'deny' };

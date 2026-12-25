@@ -7,92 +7,97 @@ body {
   margin: 0;
   height: 100%;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif;
-  background: radial-gradient(circle at 50% 25%, #182236 0%, #0e121b 65%, #0a0c12 100%);
-  color: #e8ecf4;
+  background: #13161d;
+  color: #eceff5;
   display: flex;
   align-items: center;
   justify-content: center;
+  -webkit-font-smoothing: antialiased;
 }
 
 .home {
-  width: min(600px, 90vw);
+  width: min(580px, 88vw);
   text-align: center;
-  padding-bottom: 6vh;
+  padding-bottom: 8vh;
 }
 
-.glance-hero-logo {
-  width: 52px;
-  height: 52px;
+.glance-logo {
+  width: 44px;
+  height: 44px;
 }
 
 h1 {
-  margin: 12px 0 6px;
-  font-size: 30px;
+  margin: 10px 0 4px;
+  font-size: 26px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 
 .subtitle {
-  margin: 0 0 28px;
-  color: #8f9bb3;
-  font-size: 14px;
+  margin: 0 0 26px;
+  color: #8b93a6;
+  font-size: 13.5px;
 }
 
 .subtitle.private {
-  color: #d6b8ff;
+  color: #ceb4ff;
 }
 
 .search-box {
   display: flex;
   gap: 8px;
-  padding: 6px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 5px;
+  border-radius: 12px;
+  background: #1b1f29;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.search-box:focus-within {
+  border-color: #4c82f7;
 }
 
 .search-box input {
   flex: 1;
-  height: 40px;
-  padding: 0 14px;
+  height: 38px;
+  padding: 0 12px;
   border: none;
   background: transparent;
   color: #f4f7fc;
-  font-size: 15px;
+  font-size: 14.5px;
   outline: none;
 }
 
 .search-box button {
-  height: 40px;
-  padding: 0 20px;
-  border-radius: 10px;
-  border: 1px solid #4f7ae6;
-  background: #335ec9;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 8px;
+  border: none;
+  background: #4c82f7;
   color: #ffffff;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
 
 .search-box button:hover {
-  background: #3f6ee0;
+  background: #5b8df8;
 }
 
 .hints {
-  margin-top: 22px;
+  margin-top: 20px;
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
   gap: 16px;
-  color: #7c879e;
+  color: #778094;
   font-size: 12px;
 }
 
 kbd {
   padding: 2px 6px;
   border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.05);
-  color: #c2cce0;
+  color: #bcc5d6;
   font-family: inherit;
 }

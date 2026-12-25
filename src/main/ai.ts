@@ -4,14 +4,13 @@
  * and `v1beta/models/:generateContent` fallback with live model discovery.
  */
 
-export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research' | 'transcribe';
+export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research';
 
 export const MODEL_CHAIN_BY_TASK: Record<AiTaskKind, string[]> = {
   ask: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon'],
   summarize: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon'],
   agent: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.5-flash-lite', 'gemini-4-carbon'],
   research: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.5-flash-lite'],
-  transcribe: ['gemini-transcribe-1', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
 };
 
 export function selectModelForTask(task: AiTaskKind): string {
@@ -147,7 +146,7 @@ export function pickBestAvailableModel(modelNames: string[], task: AiTaskKind): 
   );
 
   const preferences =
-    task === 'ask' || task === 'summarize' || task === 'transcribe'
+    task === 'ask' || task === 'summarize'
       ? [/flash-lite/i, /flash/i, /hydrogen/i, /pro/i]
       : task === 'research'
         ? [/neon/i, /carbon/i, /pro/i, /hydrogen/i, /flash/i]
@@ -328,58 +327,4 @@ export async function runGeminiTurn(params: {
   }
 
   throw new Error(lastError);
-}
-
-export async function transcribeAudioWav(params: {
-  apiKey: string;
-  wavBase64: string;
-  languageHint?: string;
-}): Promise<{ model: string; text: string; tokens: number }> {
-  if (!params.apiKey) {
-    throw new Error('Missing Gemini API key. Open Key in the AI panel to add one.');
-  }
-
-  const transcriptionConfig: Record<string, unknown> = { mode: 'smart' };
-  if (params.languageHint) transcriptionConfig.language_codes = [params.languageHint];
-
-  const chain = getModelChainForTask('transcribe');
-  let lastError = 'Transcription failed';
-
-  for (const model of chain) {
-    const useTranscribeConfig = model.includes('transcribe');
-    const res = await callInteractionsModel({
-      apiKey: params.apiKey,
-      model,
-      systemInstruction: useTranscribeConfig
-        ? undefined
-        : 'Transcribe the spoken words accurately in plain text with punctuation. If silent, return empty string.',
-      input: useTranscribeConfig
-        ? [{ type: 'audio', data: params.wavBase64, mime_type: 'audio/wav' }]
-        : [
-            { type: 'text', text: 'Transcribe this audio clip verbatim.' },
-            { type: 'audio', data: params.wavBase64, mime_type: 'audio/wav' },
-          ],
-      transcriptionConfig: useTranscribeConfig ? transcriptionConfig : undefined,
-      maxOutputTokens: 300,
-    });
-    if (res.ok) return { model: res.result.model, text: res.result.text, tokens: res.result.tokens };
-    lastError = `${model}: ${res.message}`;
-    if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
-      throw new Error(res.message);
-    }
-  }
-
-  const available = await listAvailableModels(params.apiKey);
-  const fallbackModel = pickBestAvailableModel(available, 'transcribe');
-  const gc = await callGenerateContentForModel({
-    apiKey: params.apiKey,
-    model: fallbackModel,
-    systemInstruction:
-      'Transcribe the spoken words accurately in plain text with punctuation. If silent, return empty string.',
-    parts: [{ inlineData: { mimeType: 'audio/wav', data: params.wavBase64 } }],
-    maxOutputTokens: 300,
-  });
-  if (gc.ok) return { model: gc.result.model, text: gc.result.text, tokens: gc.result.tokens };
-
-  throw new Error(lastError || gc.message);
 }

@@ -1,14 +1,13 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BaseWindow, ipcMain, Menu, session, WebContentsView } from 'electron';
-import { TabMode, WorkspaceName } from '../shared/types';
+import { app, BaseWindow, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
+import { TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
-import { runGeminiTurn, transcribeAudioWav, verifyApiKey } from './ai';
+import { verifyApiKey } from './ai';
 import { LibraryStore } from './library';
 import { McpBridgeServer } from './mcp-bridge';
 import { PrivacyShield } from './privacy';
-import { redactPii } from './redact';
 import { askOrSummarizePage, buildConsentPreview, researchAcrossTabs } from './research';
 import { ResourceMonitor } from './resources';
 import {
@@ -20,16 +19,12 @@ import {
 } from './security';
 import { SettingsStore } from './settings';
 import { TabManager } from './tabs';
-import { routeVoiceTranscript } from './voice';
 
-const TITLEBAR_HEIGHT = 42; // macOS traffic lights + Glance title/controls
-const SIDEBAR_WIDTH = 256;  // Arc-style collapsible left tab & URL sidebar
-const STATUS_HEIGHT = 28;   // bottom status bar
-const CAPTION_HEIGHT = 54;  // live captions strip when enabled
-const PANEL_WIDTH = 360;    // collapsible right AI side panel
-const FRAME_GAP = 8;        // outer inset around rounded web viewport
+const TOP_CHROME_HEIGHT = 86; // 40px tab strip + 46px omnibar
+const FIND_BAR_HEIGHT = 40;   // shown only when Cmd+F Find bar is open
+const PANEL_WIDTH = 380;      // collapsible right AI drawer
+const FRAME_GAP = 8;          // clean outer inset around rounded web viewport
 
-// Must run before app is ready so Chromium sandboxes all renderer processes.
 enableGlobalSecurity(app);
 
 const appRoot = app.getAppPath();
@@ -48,21 +43,19 @@ let shield: PrivacyShield | null = null;
 let resources: ResourceMonitor | null = null;
 let agent: AgentController | null = null;
 let mcpBridge: McpBridgeServer | null = null;
-let sidebarOpen = true;
 let panelOpen = false;
-let captionsOpen = false;
+let findOpen = false;
 
 function getContentRect(): Electron.Rectangle {
-  if (!mainWindow) return { x: SIDEBAR_WIDTH + FRAME_GAP, y: TITLEBAR_HEIGHT, width: 1000, height: 740 };
+  if (!mainWindow) return { x: FRAME_GAP, y: TOP_CHROME_HEIGHT, width: 1264, height: 740 };
   const { width, height } = mainWindow.getContentBounds();
-  const left = sidebarOpen ? SIDEBAR_WIDTH + FRAME_GAP : FRAME_GAP;
+  const top = TOP_CHROME_HEIGHT + (findOpen ? FIND_BAR_HEIGHT : 0);
   const right = panelOpen ? PANEL_WIDTH + FRAME_GAP : FRAME_GAP;
-  const bottomReserved = STATUS_HEIGHT + (captionsOpen ? CAPTION_HEIGHT : 0) + FRAME_GAP;
   return {
-    x: left,
-    y: TITLEBAR_HEIGHT,
-    width: Math.max(260, width - left - right),
-    height: Math.max(120, height - TITLEBAR_HEIGHT - bottomReserved),
+    x: FRAME_GAP,
+    y: top,
+    width: Math.max(300, width - FRAME_GAP - right),
+    height: Math.max(160, height - top - FRAME_GAP),
   };
 }
 
@@ -107,6 +100,11 @@ function registerIpc(): void {
     tabManager?.close(id);
   });
 
+  ipcMain.handle('tabs:reopen', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    tabManager?.reopenClosedTab();
+  });
+
   ipcMain.handle('nav:go', (event, rawInput: unknown) => {
     assertTrustedIpc(event, shellUrl);
     if (typeof rawInput !== 'string') throw new Error('Expected string URL or query');
@@ -135,6 +133,27 @@ function registerIpc(): void {
     tabManager?.setSearchEngine(engine);
   });
 
+  ipcMain.handle('page:find', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const query = typeof obj.query === 'string' ? obj.query : '';
+    tabManager?.findInPage(query, obj.forward !== false, Boolean(obj.findNext));
+  });
+
+  ipcMain.handle('page:stop-find', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    findOpen = false;
+    tabManager?.stopFindInPage();
+    layout();
+  });
+
+  ipcMain.handle('downloads:show', (event, savePath: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof savePath === 'string' && savePath) {
+      shell.showItemInFolder(savePath);
+    }
+  });
+
   ipcMain.handle('privacy:toggle-shield', (event) => {
     assertTrustedIpc(event, shellUrl);
     if (!shield) return;
@@ -151,13 +170,6 @@ function registerIpc(): void {
     shield.toggleSiteAllowed(active.wc.getURL());
     settings?.update({ allowedSites: shield.getAllowedSites() });
     pushState();
-  });
-
-  ipcMain.handle('tabs:set-workspace', (event, ws: unknown) => {
-    assertTrustedIpc(event, shellUrl);
-    const valid = ws === 'All' || ws === 'Work' || ws === 'Study' || ws === 'Personal';
-    if (!valid) throw new Error('Expected workspace name');
-    tabManager?.setWorkspaceFilter(ws as WorkspaceName | 'All');
   });
 
   ipcMain.handle('library:toggle-bookmark', (event) => {
@@ -183,133 +195,17 @@ function registerIpc(): void {
     resources?.setSleepMinutes(minutes);
   });
 
-  ipcMain.handle('ui:set-sidebar', (event, open: unknown) => {
-    assertTrustedIpc(event, shellUrl);
-    sidebarOpen = Boolean(open);
-    layout();
-  });
-
   ipcMain.handle('ui:set-panel', (event, open: unknown) => {
     assertTrustedIpc(event, shellUrl);
     panelOpen = Boolean(open);
     layout();
   });
 
-  ipcMain.handle('ui:set-captions', (event, open: unknown) => {
+  ipcMain.handle('ui:set-find', (event, open: unknown) => {
     assertTrustedIpc(event, shellUrl);
-    captionsOpen = Boolean(open);
+    findOpen = Boolean(open);
+    if (!findOpen) tabManager?.stopFindInPage();
     layout();
-  });
-
-  ipcMain.handle('ai:transcribe', async (event, wavBase64: unknown) => {
-    assertTrustedIpc(event, shellUrl);
-    if (typeof wavBase64 !== 'string' || wavBase64.length === 0 || wavBase64.length > 10_000_000) {
-      throw new Error('Invalid audio payload');
-    }
-    return transcribeAudioWav({
-      apiKey: settings?.getApiKey() ?? '',
-      wavBase64,
-    });
-  });
-
-  ipcMain.handle('ai:summarize-transcript', async (event, transcript: unknown) => {
-    assertTrustedIpc(event, shellUrl);
-    if (typeof transcript !== 'string' || !transcript.trim()) {
-      throw new Error('No caption transcript to summarize yet.');
-    }
-    const clean = redactPii(transcript.slice(0, 8000));
-    const res = await runGeminiTurn({
-      apiKey: settings?.getApiKey() ?? '',
-      task: 'summarize',
-      systemInstruction: 'Summarize this live audio transcript into 4 concise bullet points.',
-      input: clean.text,
-      maxOutputTokens: 500,
-    });
-    return {
-      model: res.model,
-      answer: res.text || '(No summary)',
-      tokens: res.tokens,
-      redactedCount: clean.counts.emails + clean.counts.phones + clean.counts.cards,
-      injectionWarning: null,
-      sources: [],
-    };
-  });
-
-  ipcMain.handle('voice:command', async (event, wavBase64: unknown) => {
-    assertTrustedIpc(event, shellUrl);
-    if (typeof wavBase64 !== 'string' || wavBase64.length === 0 || wavBase64.length > 10_000_000) {
-      throw new Error('Invalid voice audio payload');
-    }
-
-    const stt = await transcribeAudioWav({
-      apiKey: settings?.getApiKey() ?? '',
-      wavBase64,
-    });
-    const transcript = stt.text.trim();
-    if (!transcript) {
-      return {
-        transcript: '',
-        route: 'silence',
-        reply: 'No speech detected.',
-        tokens: stt.tokens,
-      };
-    }
-
-    const action = routeVoiceTranscript(transcript);
-    if (action.kind === 'browser') {
-      if (action.command === 'back') tabManager?.back();
-      else if (action.command === 'forward') tabManager?.forward();
-      else if (action.command === 'reload') tabManager?.reload();
-      else if (action.command === 'new_tab') tabManager?.create(undefined, 'normal');
-      else if (action.command === 'private_tab') tabManager?.create(undefined, 'private');
-      else if (action.command === 'close_tab') {
-        const id = tabManager?.getActiveTabId();
-        if (id) tabManager?.close(id);
-      } else if (action.command === 'stop_agent') {
-        agent?.stop();
-      }
-      return {
-        transcript,
-        route: `browser:${action.command} (0 LLM tokens)`,
-        reply: `Done: ${action.command.replace('_', ' ')}`,
-        tokens: stt.tokens,
-      };
-    }
-
-    if (action.kind === 'quick_open') {
-      tabManager?.navigate(action.url);
-      return {
-        transcript,
-        route: 'quick_open (0 LLM tokens)',
-        reply: `Opening ${action.url}`,
-        tokens: stt.tokens,
-      };
-    }
-
-    if (action.kind === 'summarize' || action.kind === 'ask') {
-      const active = tabManager?.getActiveWebContents();
-      if (!active) throw new Error('No active tab');
-      const res = await askOrSummarizePage({
-        wc: active.wc,
-        tabId: active.tabId,
-        apiKey: settings?.getApiKey() ?? '',
-        question: action.kind === 'ask' ? action.question : null,
-      });
-      return {
-        transcript,
-        route: `${res.model} (${action.kind})`,
-        reply: res.answer,
-        tokens: stt.tokens + res.tokens,
-      };
-    }
-
-    agent?.start(action.goal);
-    return {
-      transcript,
-      route: 'agent (gemini-4-hydrogen)',
-      reply: `Started agent for: "${action.goal}"`,
-      tokens: stt.tokens,
-    };
   });
 
   ipcMain.handle('settings:set-api-key', async (event, payload: unknown) => {
@@ -420,16 +316,9 @@ function installMenu(): void {
     {
       label: 'File',
       submenu: [
-        {
-          label: 'New Tab',
-          accelerator: 'CmdOrCtrl+T',
-          click: () => tabManager?.create(undefined, 'normal'),
-        },
-        {
-          label: 'New Private Tab',
-          accelerator: 'CmdOrCtrl+Shift+N',
-          click: () => tabManager?.create(undefined, 'private'),
-        },
+        { label: 'New Tab', accelerator: 'CmdOrCtrl+T', click: () => tabManager?.create(undefined, 'normal') },
+        { label: 'New Private Tab', accelerator: 'CmdOrCtrl+Shift+N', click: () => tabManager?.create(undefined, 'private') },
+        { label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => tabManager?.reopenClosedTab() },
         {
           label: 'Close Tab',
           accelerator: 'CmdOrCtrl+W',
@@ -445,40 +334,34 @@ function installMenu(): void {
       label: 'View',
       submenu: [
         {
-          label: 'Toggle Sidebar',
-          accelerator: 'CmdOrCtrl+S',
-          click: () => shellView?.webContents.send('ui:toggle-sidebar'),
+          label: 'Find in Page',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => {
+            findOpen = true;
+            layout();
+            shellView?.webContents.send('ui:open-find');
+          },
         },
         {
           label: 'Toggle AI Panel',
           accelerator: 'CmdOrCtrl+J',
           click: () => shellView?.webContents.send('ui:toggle-panel'),
         },
+        { type: 'separator' },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => tabManager?.zoom(0.5) },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => tabManager?.zoom(-0.5) },
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => tabManager?.zoom(0) },
+        { type: 'separator' },
+        { label: 'Developer Tools', accelerator: 'CmdOrCtrl+Alt+I', click: () => tabManager?.toggleDevTools() },
       ],
     },
     {
       label: 'Navigation',
       submenu: [
-        {
-          label: 'Focus Address Bar',
-          accelerator: 'CmdOrCtrl+L',
-          click: () => shellView?.webContents.send('ui:focus-url'),
-        },
-        {
-          label: 'Reload Tab',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => tabManager?.reload(),
-        },
-        {
-          label: 'Back',
-          accelerator: 'CmdOrCtrl+[',
-          click: () => tabManager?.back(),
-        },
-        {
-          label: 'Forward',
-          accelerator: 'CmdOrCtrl+]',
-          click: () => tabManager?.forward(),
-        },
+        { label: 'Focus Address Bar', accelerator: 'CmdOrCtrl+L', click: () => shellView?.webContents.send('ui:focus-url') },
+        { label: 'Reload Tab', accelerator: 'CmdOrCtrl+R', click: () => tabManager?.reload() },
+        { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => tabManager?.back() },
+        { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => tabManager?.forward() },
       ],
     },
   ];
@@ -500,13 +383,7 @@ async function createBrowserWindow(): Promise<void> {
   );
   shield.setEnabled(saved.shieldEnabled);
 
-  hardenSession(
-    session.defaultSession,
-    true,
-    appName,
-    shellUrl,
-    () => tabManager?.getActiveWebContents()?.wc.mainFrame ?? null
-  );
+  hardenSession(session.defaultSession, true, appName);
 
   installWebContentsGuards(
     app,
@@ -519,14 +396,14 @@ async function createBrowserWindow(): Promise<void> {
   );
 
   mainWindow = new BaseWindow({
-    width: 1340,
-    height: 850,
+    width: 1360,
+    height: 860,
     minWidth: 820,
     minHeight: 560,
     title: 'Glance',
-    backgroundColor: '#0c0f15',
+    backgroundColor: '#111318',
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 13 },
+    trafficLightPosition: { x: 14, y: 12 },
   });
 
   shellView = new WebContentsView({ webPreferences: shellPreferences(preloadPath) });

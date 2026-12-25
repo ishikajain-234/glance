@@ -12,44 +12,43 @@
   </head>
   <body>
     <main class="home">
-      <div class="brand">
-        <svg class="glance-hero-logo" viewBox="0 0 48 48" aria-hidden="true">
-          <defs>
-            <linearGradient id="gh-grad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#76a9ff" />
-              <stop offset="100%" stop-color="#58e3c7" />
-            </linearGradient>
-          </defs>
-          <rect x="2" y="2" width="44" height="44" rx="14" fill="rgba(118,169,255,0.10)" stroke="rgba(118,169,255,0.28)" />
-          <path
-            fill="none"
-            stroke="url(#gh-grad)"
-            stroke-width="2.8"
-            stroke-linecap="round"
-            d="M9 24c4.2-7 9.2-10.5 15-10.5S34.8 17 39 24c-4.2 7-9.2 10.5-15 10.5S13.2 31 9 24Z"
-          />
-          <circle cx="24" cy="24" r="5.2" fill="url(#gh-grad)" />
-        </svg>
-        <h1>Glance</h1>
-        <p id="mode-note" class="subtitle">Private, sandboxed browsing with human-controlled AI</p>
-      </div>
+      <svg class="glance-logo" viewBox="0 0 48 48" aria-hidden="true">
+        <defs>
+          <linearGradient id="gh-grad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#6fa3ff" />
+            <stop offset="100%" stop-color="#4ee3be" />
+          </linearGradient>
+        </defs>
+        <path
+          fill="none"
+          stroke="url(#gh-grad)"
+          stroke-width="2.8"
+          stroke-linecap="round"
+          d="M7 24c4.8-7.5 10.5-11.2 17-11.2S36.2 16.5 41 24c-4.8 7.5-10.5 11.2-17 11.2S11.8 31.5 7 24Z"
+        />
+        <circle cx="24" cy="24" r="5" fill="url(#gh-grad)" />
+      </svg>
+      <h1>Glance</h1>
+      <p id="mode-note" class="subtitle">Private by default · AI when you ask</p>
+
       <form id="home-search-form" class="search-box">
         <input
           id="home-search-input"
           type="text"
           autofocus
           autocomplete="off"
-          placeholder="Search or enter a URL…"
+          placeholder="Search or enter website…"
         />
-        <button type="submit">Search</button>
+        <button type="submit">Go</button>
       </form>
+
       <div class="hints">
         <span><kbd>⌘T</kbd> New tab</span>
         <span><kbd>⌘⇧N</kbd> Private</span>
-        <span><kbd>⌘S</kbd> Sidebar</span>
-        <span><kbd>⌘J</kbd> AI panel</span>
+        <span><kbd>⌘F</kbd> Find</span>
+        <span><kbd>⌘J</kbd> Ask AI</span>
       </div>
     </main>
-    <script type="module" src="../../dist/renderer/renderer/home.js"></script>
+    <script type="module" src="../../dist/renderer/home.js"></script>
   </body>
 </html>

@@ -1,19 +1,17 @@
 /**
  * Shared state types passed from main -> preload -> renderer.
- * Keeping these in `src/shared` guarantees type safety across all 3 processes.
  */
 
 import type { SearchEngine } from './url';
 
 export type TabMode = 'normal' | 'private' | 'agent';
-export type WorkspaceName = 'Work' | 'Study' | 'Personal';
 
 export interface TabInfo {
   id: string;
   title: string;
   url: string;
+  favicon: string | null;
   mode: TabMode;
-  workspace: WorkspaceName;
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
@@ -27,6 +25,21 @@ export interface ResourceSummary {
   savedRamMb: number;
   sleepingCount: number;
   sleepMinutes: number;
+}
+
+export interface DownloadItemInfo {
+  id: string;
+  filename: string;
+  savePath: string;
+  receivedBytes: number;
+  totalBytes: number;
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+}
+
+export interface FindState {
+  active: boolean;
+  matches: number;
+  activeMatch: number;
 }
 
 export interface ConsentPreview {
@@ -72,24 +85,6 @@ export interface AgentRunState {
   finalAnswer: string | null;
 }
 
-export interface AgentDashboardState {
-  runs: AgentRunState[];
-  selectedRunId: string | null;
-}
-
-export interface TranscribeResult {
-  model: string;
-  text: string;
-  tokens: number;
-}
-
-export interface VoiceCommandResult {
-  transcript: string;
-  route: string;
-  reply: string;
-  tokens: number;
-}
-
 export interface BookmarkEntry {
   url: string;
   title: string;
@@ -102,10 +97,14 @@ export interface HistoryEntry {
   visitedAt: number;
 }
 
+export interface AgentDashboardState {
+  runs: AgentRunState[];
+  selectedRunId: string | null;
+}
+
 export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
-  activeWorkspace: WorkspaceName | 'All';
   searchEngine: SearchEngine;
   shieldEnabled: boolean;
   activeSiteAllowed: boolean;
@@ -113,6 +112,8 @@ export interface BrowserState {
   hasApiKey: boolean;
   bookmarks: BookmarkEntry[];
   history: HistoryEntry[];
+  downloads: DownloadItemInfo[];
+  find: FindState;
   mcpPort: number | null;
   resources: ResourceSummary;
   agents: AgentDashboardState;

@@ -1,14 +1,16 @@
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BaseWindow, session, WebContents, WebContentsView } from 'electron';
+import { app, BaseWindow, clipboard, Menu, session, WebContents, WebContentsView } from 'electron';
 import {
-  AgentDashboardState,
+  AgentRunState,
   BookmarkEntry,
   BrowserState,
+  DownloadItemInfo,
+  FindState,
   HistoryEntry,
   ResourceSummary,
   TabInfo,
   TabMode,
-  WorkspaceName,
 } from '../shared/types';
 import { isSafeWebUrl, SearchEngine, searchOrigin, toUrl } from '../shared/url';
 import type { PrivacyShield } from './privacy';
@@ -18,11 +20,11 @@ import { hardenSession, webTabPreferences } from './security';
 interface ManagedTab {
   id: string;
   mode: TabMode;
-  workspace: WorkspaceName;
   partition: string;
   view: WebContentsView | null;
   savedUrl: string;
   savedTitle: string;
+  favicon: string | null;
   isSleeping: boolean;
   lastActiveAt: number;
   blockedCount: number;
@@ -30,19 +32,12 @@ interface ManagedTab {
   loadMs: number | null;
 }
 
-/**
- * Pure helper: returns the Electron session partition for a tab mode.
- * Notice: no `persist:` prefix on private/agent partitions means memory-only storage.
- */
 export function partitionForTab(id: string, mode: TabMode): string {
   if (mode === 'private') return `private-${id}`;
   if (mode === 'agent') return `agent-${id}`;
   return 'persist:main';
 }
 
-/**
- * Pure helper: decides which tab becomes active after closing `closedId`.
- */
 export function nextActiveTabId(
   order: string[],
   closedId: string,
@@ -60,11 +55,15 @@ export class TabManager {
   private readonly tabs = new Map<string, ManagedTab>();
   private readonly order: string[] = [];
   private readonly preparedPartitions = new Set<string>();
+  private readonly closedUrls: string[] = [];
+  private readonly downloads: DownloadItemInfo[] = [];
   private readonly homeFileUrl: string;
   private activeTabId: string | null = null;
-  private activeWorkspace: WorkspaceName | 'All' = 'All';
   private searchEngine: SearchEngine;
+  private findState: FindState = { active: false, matches: 0, activeMatch: 0 };
   private counter = 0;
+  private dlCounter = 0;
+
   private getResourcesSummary: () => ResourceSummary = () => ({
     totalRamMb: 0,
     savedRamMb: 0,
@@ -73,7 +72,7 @@ export class TabManager {
   });
   private getExtraState: () => {
     hasApiKey: boolean;
-    agents: AgentDashboardState;
+    agents: { runs: AgentRunState[]; selectedRunId: string | null };
     bookmarks: BookmarkEntry[];
     history: HistoryEntry[];
     mcpPort: number | null;
@@ -107,7 +106,7 @@ export class TabManager {
   setExtraStateProvider(
     fn: () => {
       hasApiKey: boolean;
-      agents: AgentDashboardState;
+      agents: { runs: AgentRunState[]; selectedRunId: string | null };
       bookmarks: BookmarkEntry[];
       history: HistoryEntry[];
       mcpPort: number | null;
@@ -116,51 +115,18 @@ export class TabManager {
     this.getExtraState = fn;
   }
 
-  setWorkspaceFilter(ws: WorkspaceName | 'All'): void {
-    this.activeWorkspace = ws;
-    this.onChanged();
-  }
-
-  getActiveAgentTab(): { tabId: string; wc: WebContents } | null {
-    const active = this.activeTab();
-    if (active && active.mode === 'agent' && active.view && !active.view.webContents.isDestroyed()) {
-      return { tabId: active.id, wc: active.view.webContents };
-    }
-    for (const tab of this.tabs.values()) {
-      if (tab.mode === 'agent' && tab.view && !tab.view.webContents.isDestroyed()) {
-        return { tabId: tab.id, wc: tab.view.webContents };
-      }
-    }
-    return null;
-  }
-
-  getWebContents(id: string): WebContents | null {
-    const tab = this.tabs.get(id);
-    if (!tab || !tab.view || tab.view.webContents.isDestroyed()) return null;
-    return tab.view.webContents;
-  }
-
-  getActiveWebContents(): { tabId: string; wc: WebContents } | null {
-    if (!this.activeTabId) return null;
-    const wc = this.getWebContents(this.activeTabId);
-    return wc ? { tabId: this.activeTabId, wc } : null;
-  }
-
   create(rawUrl?: string, mode: TabMode = 'normal'): string {
     const id = `tab-${++this.counter}`;
     const partition = partitionForTab(id, mode);
 
-    const workspace: WorkspaceName =
-      this.activeWorkspace === 'All' ? 'Work' : this.activeWorkspace;
-
     const tab: ManagedTab = {
       id,
       mode,
-      workspace,
       partition,
       view: null,
       savedUrl: rawUrl && rawUrl.trim().length > 0 ? toUrl(rawUrl, this.searchEngine) : '',
-      savedTitle: mode === 'private' ? 'Private Tab' : 'New Tab',
+      savedTitle: mode === 'private' ? 'Private Tab' : mode === 'agent' ? 'Agent Tab' : 'New Tab',
+      favicon: null,
       isSleeping: false,
       lastActiveAt: Date.now(),
       blockedCount: 0,
@@ -197,6 +163,7 @@ export class TabManager {
 
     next.lastActiveAt = Date.now();
     this.activeTabId = id;
+    this.findState = { active: false, matches: 0, activeMatch: 0 };
     this.win.contentView.addChildView(next.view);
     next.view.setBounds(this.getContentRect());
     this.onChanged();
@@ -222,6 +189,11 @@ export class TabManager {
     const tab = this.tabs.get(id);
     if (!tab) return;
 
+    if (tab.mode === 'normal' && tab.view && !tab.view.webContents.isDestroyed()) {
+      const url = tab.view.webContents.getURL();
+      if (isSafeWebUrl(url)) this.closedUrls.push(url);
+    }
+
     const nextId = nextActiveTabId(this.order, id, this.activeTabId);
 
     if (tab.view) {
@@ -243,6 +215,11 @@ export class TabManager {
     }
   }
 
+  reopenClosedTab(): void {
+    const url = this.closedUrls.pop();
+    if (url) this.create(url, 'normal');
+  }
+
   layout(): void {
     const active = this.activeTab();
     if (active?.view) {
@@ -254,7 +231,9 @@ export class TabManager {
     const active = this.activeTab();
     if (!active?.view) return;
     active.blockedCount = 0;
+    active.favicon = null;
     void active.view.webContents.loadURL(toUrl(rawInput, this.searchEngine));
+    active.view.webContents.focus();
   }
 
   back(): void {
@@ -272,6 +251,45 @@ export class TabManager {
     if (!active?.view) return;
     active.blockedCount = 0;
     active.view.webContents.reload();
+  }
+
+  zoom(delta: number): void {
+    const wc = this.activeTab()?.view?.webContents;
+    if (!wc) return;
+    if (delta === 0) {
+      wc.setZoomLevel(0);
+    } else {
+      const next = Math.max(-3, Math.min(4, wc.getZoomLevel() + delta));
+      wc.setZoomLevel(next);
+    }
+  }
+
+  toggleDevTools(): void {
+    const wc = this.activeTab()?.view?.webContents;
+    if (!wc) return;
+    if (wc.isDevToolsOpened()) wc.closeDevTools();
+    else wc.openDevTools({ mode: 'detach' });
+  }
+
+  findInPage(query: string, forward = true, findNext = false): void {
+    const wc = this.activeTab()?.view?.webContents;
+    if (!wc) return;
+    const clean = query.trim();
+    if (!clean) {
+      this.stopFindInPage();
+      return;
+    }
+    this.findState.active = true;
+    wc.findInPage(clean, { forward, findNext });
+  }
+
+  stopFindInPage(): void {
+    const wc = this.activeTab()?.view?.webContents;
+    if (wc && !wc.isDestroyed()) {
+      wc.stopFindInPage('clearSelection');
+    }
+    this.findState = { active: false, matches: 0, activeMatch: 0 };
+    this.onChanged();
   }
 
   setSearchEngine(engine: SearchEngine): void {
@@ -320,6 +338,31 @@ export class TabManager {
     return this.activeTabId;
   }
 
+  getWebContents(id: string): WebContents | null {
+    const tab = this.tabs.get(id);
+    if (!tab || !tab.view || tab.view.webContents.isDestroyed()) return null;
+    return tab.view.webContents;
+  }
+
+  getActiveWebContents(): { tabId: string; wc: WebContents } | null {
+    if (!this.activeTabId) return null;
+    const wc = this.getWebContents(this.activeTabId);
+    return wc ? { tabId: this.activeTabId, wc } : null;
+  }
+
+  getActiveAgentTab(): { tabId: string; wc: WebContents } | null {
+    const active = this.activeTab();
+    if (active && active.mode === 'agent' && active.view && !active.view.webContents.isDestroyed()) {
+      return { tabId: active.id, wc: active.view.webContents };
+    }
+    for (const tab of this.tabs.values()) {
+      if (tab.mode === 'agent' && tab.view && !tab.view.webContents.isDestroyed()) {
+        return { tabId: tab.id, wc: tab.view.webContents };
+      }
+    }
+    return null;
+  }
+
   getSleepCandidates(): SleepCandidate[] {
     const list: SleepCandidate[] = [];
     for (const id of this.order) {
@@ -349,8 +392,8 @@ export class TabManager {
           id: tab.id,
           title: tab.savedTitle,
           url: tab.savedUrl,
+          favicon: tab.favicon,
           mode: tab.mode,
-          workspace: tab.workspace,
           canGoBack: false,
           canGoForward: false,
           isLoading: false,
@@ -372,8 +415,8 @@ export class TabManager {
             : 'New Tab'
           : wc.getTitle() || 'Loading…',
         url: isHome ? '' : rawUrl,
+        favicon: isHome ? null : tab.favicon,
         mode: tab.mode,
-        workspace: tab.workspace,
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
         isLoading: wc.isLoading(),
@@ -387,7 +430,6 @@ export class TabManager {
     return {
       tabs,
       activeTabId: this.activeTabId,
-      activeWorkspace: this.activeWorkspace,
       searchEngine: this.searchEngine,
       shieldEnabled: this.shield.isEnabled(),
       activeSiteAllowed: this.shield.isSiteAllowed(activeUrl),
@@ -395,6 +437,8 @@ export class TabManager {
       hasApiKey: extra.hasApiKey,
       bookmarks: extra.bookmarks,
       history: extra.history,
+      downloads: this.downloads.slice(0, 6),
+      find: { ...this.findState },
       mcpPort: extra.mcpPort,
       resources: this.getResourcesSummary(),
       agents: extra.agents,
@@ -406,19 +450,25 @@ export class TabManager {
     if (!this.preparedPartitions.has(tab.partition)) {
       hardenSession(ses, false, this.appName);
       this.shield.attachToSession(ses, (wcId) => this.getPageUrlByWebContentsId(wcId));
+      this.installDownloads(ses);
       this.preconnectSearch(ses);
       this.preparedPartitions.add(tab.partition);
     }
 
     const view = new WebContentsView({ webPreferences: webTabPreferences(tab.partition) });
-    view.setBorderRadius(12);
+    view.setBorderRadius(10);
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 
     wc.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
       if (isMainFrame && !isInPlace) {
         tab.blockedCount = 0;
+        tab.favicon = null;
       }
+    });
+    wc.on('page-favicon-updated', (_event, favicons) => {
+      tab.favicon = favicons[0] ?? null;
+      this.onChanged();
     });
     wc.on('did-start-loading', () => {
       tab.loadStartedAt = Date.now();
@@ -443,7 +493,86 @@ export class TabManager {
       this.onChanged();
     });
     wc.on('page-title-updated', this.onChanged);
+    wc.on('found-in-page', (_event, result) => {
+      this.findState = {
+        active: true,
+        matches: result.matches,
+        activeMatch: result.activeMatchOrdinal,
+      };
+      this.onChanged();
+    });
+    wc.on('context-menu', (_event, params) => this.showContextMenu(tab, wc, params));
     return view;
+  }
+
+  private installDownloads(ses: Electron.Session): void {
+    ses.on('will-download', (_event, item) => {
+      const id = `dl-${++this.dlCounter}`;
+      const filename = item.getFilename();
+      const savePath = path.join(app.getPath('downloads'), filename);
+      item.setSavePath(savePath);
+
+      const entry: DownloadItemInfo = {
+        id,
+        filename,
+        savePath,
+        receivedBytes: 0,
+        totalBytes: item.getTotalBytes(),
+        state: 'progressing',
+      };
+      this.downloads.unshift(entry);
+      this.onChanged();
+
+      item.on('updated', () => {
+        entry.receivedBytes = item.getReceivedBytes();
+        entry.totalBytes = item.getTotalBytes();
+        this.onChanged();
+      });
+      item.once('done', (_e, state) => {
+        entry.state = state;
+        entry.receivedBytes = item.getReceivedBytes();
+        this.onChanged();
+      });
+    });
+  }
+
+  private showContextMenu(
+    tab: ManagedTab,
+    wc: WebContents,
+    params: Electron.ContextMenuParams
+  ): void {
+    const template: Electron.MenuItemConstructorOptions[] = [];
+
+    if (params.linkURL && isSafeWebUrl(params.linkURL)) {
+      template.push(
+        {
+          label: 'Open Link in New Tab',
+          click: () => this.create(params.linkURL, tab.mode === 'private' ? 'private' : 'normal'),
+        },
+        {
+          label: 'Copy Link Address',
+          click: () => clipboard.writeText(params.linkURL),
+        },
+        { type: 'separator' }
+      );
+    }
+
+    if (params.selectionText) {
+      template.push({ role: 'copy' }, { type: 'separator' });
+    }
+    if (params.isEditable) {
+      template.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { type: 'separator' });
+    }
+
+    template.push(
+      { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+      { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+      { label: 'Reload', click: () => wc.reload() },
+      { type: 'separator' },
+      { label: 'Inspect Element', click: () => wc.inspectElement(params.x, params.y) }
+    );
+
+    Menu.buildFromTemplate(template).popup();
   }
 
   private loadInitialContent(tab: ManagedTab): void {
@@ -461,7 +590,7 @@ export class TabManager {
     try {
       ses.preconnect({ url: searchOrigin(this.searchEngine), numSockets: 2 });
     } catch {
-      // Preconnect is an optimization; ignore if session is not ready
+      // ignore if session isn't ready
     }
   }
 

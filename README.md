@@ -2,31 +2,27 @@
 
 **An independent, privacy-first, AI-ready browser built on Chromium (Electron + TypeScript).**
 
-Glance brings everyday browsing, privacy enforcement, resource management, multi-tab research, live captions, voice control, and multiple concurrent AI agents into one user-controlled workspace — plus an MCP bridge so external CLI agents (Claude Code, Gemini CLI) can also drive isolated Glance tabs.
+Glance combines a clean, distraction-free browsing experience with built-in tracker blocking, native tab sleeping, conversational AI page chat & multi-tab research, multiple isolated AI agents, and an MCP bridge for external CLI agents (Claude Code / Gemini CLI).
 
 ---
 
-## Core Pillars & Implemented Features
+## Implemented Features
 
-1. **Everyday Browsing & Arc-Inspired UI**
-   - Frameless macOS `hiddenInset` window, collapsible left sidebar (`Cmd+S`), rounded `WebContentsView` viewport (`setBorderRadius(12)`), instant local Home page (`home.html`).
-   - Multi-tab bar, Workspaces (`All`, `Work`, `Study`, `Personal`), Bookmarks (`☆`/`★`), History (never records Private or Agent tabs), sidebar search filter, keyboard shortcuts (`Cmd+T`, `Cmd+Shift+N`, `Cmd+W`, `Cmd+L`, `Cmd+J`, `Cmd+S`).
-   - Selectable search engine (`Brave`, `DuckDuckGo`, `Google`) with `session.preconnect` socket warming and live `⚡ ms` load timing.
+1. **Everyday Browsing & Dia-Inspired UI**
+   - Frameless macOS `hiddenInset` top chrome with crisp monochrome SVG icons, real website favicons, rounded `WebContentsView` viewport (`10px`), and instant local Home page (`home.html`).
+   - Multi-tab browsing, Private tabs (`private-<id>` RAM-only), Reopen Closed Tab (`Cmd+Shift+T`), Find in Page (`Cmd+F` with match count), Downloads (`~/Downloads` + Show in Finder), right-click Context Menu (Back, Forward, Reload, Open Link in New Tab, Copy/Paste, Inspect Element), Zoom (`Cmd+=`/`-`/`0`), DevTools (`Cmd+Opt+I`).
+   - Selectable search engine (`Brave`, `DuckDuckGo`, `Google`) with `session.preconnect` socket warming and load timing.
 2. **Privacy & Security**
-   - Built-in third-party ad/tracker blocker (`webRequest.onBeforeRequest` + `data/trackers.txt`) with per-tab `🛡` counter, global toggle, and per-site allowlist.
-   - Memory-only Private tabs (`private-<id>`) and isolated Agent partitions (`agent-<id>`).
+   - Network-level third-party tracker blocker (`webRequest.onBeforeRequest` + `data/trackers.txt`) with inline Omnibar Shield counter, global toggle, and per-site override.
    - Global `app.enableSandbox()`, zero preload and zero Node access on web tabs, strict shell CSP, deny-by-default permissions, navigation/popup guards, IPC sender validation.
-   - PII redaction (`[EMAIL]`, `[PHONE]`, Luhn `[CARD]`) + Consent Preview before any AI call + `store: false` + macOS Keychain encryption (`safeStorage`).
+   - PII redaction (`[EMAIL]`, `[PHONE]`, Luhn `[CARD]`), Consent Preview before sending, `store: false`, and macOS Keychain API key encryption (`safeStorage`).
 3. **Resource Management**
-   - Automatic tab sleeping (`💤`): destroys idle renderer processes (`wc.close()`) and measures real RAM freed via `app.getAppMetrics()` (skips active, audible, and agent tabs).
-4. **AI Research, Live Captions & Voice Agent**
+   - Automatic idle tab sleeping (`wc.close()`), measuring real RAM freed via `app.getAppMetrics()`.
+4. **AI Chat, Multi-Tab Research, Concurrent Agents & MCP Bridge**
    - Task-based Gemini model orchestration + automatic multi-model failover (`429`/`503` + `:generateContent` fallback).
-   - Single-page **Ask / Summarize** and **Multi-Tab Research** with clickable `[n]` citations.
-   - **Live Captions (`💬 CC`)** on active tab audio via `setDisplayMediaRequestHandler`, local RMS Voice Activity Detection (skips silence = `0` tokens), and 16kHz mono WAV compression.
-   - **Voice Agent (`🎙 Voice`)** with deterministic `0`-LLM-token routing for browser commands + free browser `speechSynthesis` replies.
-5. **Concurrent Multi-Agent Ecosystem & CLI/MCP Bridge**
-   - Run multiple independent AI agents concurrently in isolated `🤖` tabs (`click`, `type`, `select`, `scroll`, `open_url`, `back`, `ask_human`, `done`), with snapshot diffs, prompt-injection scanner, risky-action human approval, Pause/Resume/Stop, and token meter.
-   - Authenticated localhost bridge (`127.0.0.1`) + zero-dependency MCP stdio server (`dist/src/mcp/server.js`) for Claude Code / Gemini CLI.
+   - Conversational **Chat** with safe Markdown rendering, multi-tab comparison, and clickable `[n]` citations.
+   - **Concurrent AI Agents** in isolated `agent-<id>` tabs (`click`, `type`, `select`, `scroll`, `open_url`, `back`, `ask_human`, `done`), snapshot diffs, prompt-injection scan, risky-action **Allow / Deny** gates, Pause/Resume/Stop, and deterministic `"open gmail"` quick-nav.
+   - Authenticated `127.0.0.1` localhost bridge + zero-dependency stdio MCP server (`dist/src/mcp/server.js`).
 
 ---
 
@@ -46,7 +42,7 @@ claude mcp add glance -- node /Users/ishikajain/Projects/glance/dist/src/mcp/ser
 ```
 
 ## Documentation
-- [docs/EXPLAINED.md](docs/EXPLAINED.md) — module-by-module walkthrough of the codebase
-- [docs/DECISIONS.md](docs/DECISIONS.md) — architectural choices, trade-offs, and alternatives
+- [docs/EXPLAINED.md](docs/EXPLAINED.md) — module-by-module walkthrough of every file
+- [docs/DECISIONS.md](docs/DECISIONS.md) — architectural choices, trade-offs, and limitations
 - [docs/SECURITY.md](docs/SECURITY.md) — threat model and Electron security controls
-- [docs/INTERVIEW.md](docs/INTERVIEW.md) — 20 interview Q&As to defend every line
+- [docs/INTERVIEW.md](docs/INTERVIEW.md) — interview Q&As to defend every line

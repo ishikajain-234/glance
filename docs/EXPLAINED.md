@@ -120,43 +120,26 @@ This document grows after every milestone so you understand **every file and lin
 
 ---
 
-## UI Architecture (Arc-Inspired Framing)
-- `BaseWindow` uses `titleBarStyle: 'hiddenInset'` with `trafficLightPosition` so macOS window buttons sit inside our 42px draggable header (`-webkit-app-region: drag`).
-- Each web tab `WebContentsView` calls `view.setBorderRadius(12)` and sits inside an inset frame between the collapsible left sidebar (`244px`, `Cmd+S`) and collapsible right AI panel (`360px`, `Cmd+J`).
+## UI Architecture (Dia-Inspired Framing)
+- `BaseWindow` uses `titleBarStyle: 'hiddenInset'` with `trafficLightPosition` so macOS window buttons sit inside a clean 2-row top chrome (`40px` tab strip with favicons + `46px` centered omnibar).
+- Each web tab `WebContentsView` calls `view.setBorderRadius(10)` and sits inside an `8px` padded frame, expanding to full width when the right AI drawer (`380px`, `Cmd+J`) is closed.
+- Everyday essentials live directly on `TabManager`: `page-favicon-updated`, `closedUrls` stack (`Cmd+Shift+T`), `findInPage` (`Cmd+F`), `will-download` (`~/Downloads`), `context-menu` (`Inspect Element`, `Open Link in New Tab`), `zoom`, and `toggleDevTools`.
+- `renderMarkdownInto(container, markdown)` safely builds DOM elements (`<p>`, `<ul>`, `<li>`, `<strong>`, `<code>`) without `innerHTML`.
 
 ---
 
-## Live Captions & Token-Optimal Voice Agent
-
-### 1. Shared Audio Pipeline & Local VAD (`src/shared/audio.ts`, `src/renderer/audio-capture.ts`)
-- **Silence Gate (Client-side VAD)**: Before sending any audio to Gemini, `isSpeechPresent()` computes the RMS energy of the PCM buffer. Silent windows are dropped locally — **0 network calls, 0 API tokens**.
-- **6× Compression**: Audio from Web Audio (`48kHz`) is downsampled to `16kHz` mono 16-bit PCM (`downsampleTo16k`) and wrapped in a 44-byte `audio/wav` header (`encodeWav16k`).
-- **Tab Audio Loopback (`setDisplayMediaRequestHandler` in `security.ts`)**: Only our trusted local shell URL is permitted `media` and `display-capture` permissions; all remote web tabs remain strictly deny-by-default. Electron binds `getDisplayMedia()` directly to `activeTab.webContents.mainFrame` with `enableLocalEcho: true` so videos keep playing while captions transcribe.
-
-### 2. Model Orchestration & Zero-Token Voice Routing (`src/main/ai.ts`, `src/main/voice.ts`)
-- Speech-to-text uses **`gemini-transcribe-1`** (`v1beta`, `mode: "smart"`, `store: false`), and falls back automatically via `listAvailableModels()` + `:generateContent` if a key/region doesn't expose Interactions or Gemini 4 IDs yet.
-- Web Audio uses a zero-gain `GainNode` before `ctx.destination` so `ScriptProcessorNode` processes audio without echoing mic or tab audio back to speakers.
-- `routeVoiceTranscript()` routes deterministic browser commands (`"go back"`, `"new tab"`, `"open gmail"`) locally with **0 LLM tokens**; single-page questions/summaries go to `gemini-3.5-flash-lite`; only multi-step goals invoke `gemini-4-hydrogen` in the isolated agent tab.
-- Spoken replies use the browser's built-in `window.speechSynthesis` (**0 TTS tokens**).
-
----
-
-## Day 5: Bookmarks, History, Workspaces, Per-Site Shield, Multi-Agent & MCP Bridge
+## Library, Concurrent Agents & MCP Bridge
 
 ### 1. Bookmarks & History (`src/main/library.ts`)
 - Persists bookmarks and up to 200 history visits in `glance-library.json`.
-- `TabManager` calls `onVisit` **only** when `tab.mode === 'normal'` and `isSafeWebUrl(url)` — Private tabs (`🕶`) and Agent tabs (`🤖`) are **never** written to history.
+- `TabManager` calls `onVisit` **only** when `tab.mode === 'normal'` and `isSafeWebUrl(url)` — Private and Agent tabs are **never** written to history.
 
-### 2. Workspaces & Per-Site Privacy (`src/main/tabs.ts`, `src/main/privacy.ts`)
-- Tabs track a `workspace` (`Work` | `Study` | `Personal`) so clicking workspace pills in the sidebar filters tabs by context without closing them.
-- `PrivacyShield.allowedSites` (persisted in `settings.ts`) lets users bypass or re-enable tracker blocking for the active site's hostname without disabling the shield globally.
+### 2. Concurrent Multi-Agent Dashboard (`src/main/agent.ts`)
+- `AgentController` manages a `Map<string, InternalRun>` so multiple independent agent tabs can run concurrently, each with its own snapshot diff, step count, approval gate, and pause/stop controls.
 
-### 3. Concurrent Multi-Agent Dashboard (`src/main/agent.ts`)
-- `AgentController` manages a `Map<string, InternalRun>` so multiple independent `🤖` tabs can execute concurrently, each with its own `prevSnapshot`, step count, approval gate, and pause/stop controls, without interrupting normal human tabs.
-
-### 4. Localhost Bridge & Zero-Dependency MCP Server (`src/main/mcp-bridge.ts`, `src/mcp/server.ts`)
-- `McpBridgeServer` binds strictly to `127.0.0.1` on an ephemeral port and writes `{ port, token, pid }` to `~/.glance/bridge.json` with `0600` file permissions.
-- `src/mcp/server.ts` implements MCP JSON-RPC 2.0 over `stdin`/`stdout` (zero `console.log`, pure Node `readline` + `fetch`), letting CLI agents like Claude Code call `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`, and `browser_back` on an isolated Glance tab.
+### 3. Localhost Bridge & Zero-Dependency MCP Server (`src/main/mcp-bridge.ts`, `src/mcp/server.ts`)
+- `McpBridgeServer` binds strictly to `127.0.0.1` on an ephemeral port and writes `{ port, token, pid }` to `~/.glance/bridge.json` with `0600` permissions.
+- `src/mcp/server.ts` implements MCP JSON-RPC 2.0 over `stdin`/`stdout` (zero `console.log`), letting CLI agents call `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`, and `browser_back` on an isolated Glance tab.
 
 
 
