@@ -105,7 +105,13 @@ export async function openSafeUrl(wc: WebContents, url: string): Promise<string>
   if (!isSafeWebUrl(url)) {
     return `Blocked unsafe URL: ${url}`;
   }
-  await wc.loadURL(url);
+  try {
+    await wc.loadURL(url);
+  } catch (err) {
+    // ERR_ABORTED (-3) happens normally when a site redirects immediately (e.g. Gmail -> Google Sign-In)
+    const code = (err as { errno?: number })?.errno;
+    if (code !== -3) throw err;
+  }
   await sleep(400);
   return `Opened ${url}`;
 }

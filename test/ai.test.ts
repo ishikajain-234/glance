@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveQuickNavigation } from '../src/main/agent';
-import { parseInteractionResponse, selectModelForTask } from '../src/main/ai';
+import {
+  parseGenerateContentResponse,
+  parseInteractionResponse,
+  pickBestAvailableModel,
+  selectModelForTask,
+} from '../src/main/ai';
 import { diffSnapshots, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
 import { passesLuhn, redactPii } from '../src/main/redact';
 import { isRiskyAction } from '../src/main/risk';
@@ -110,6 +115,24 @@ test('AI model orchestrator picks task-appropriate models and parses steps', () 
   );
   assert.deepEqual(parsed.toolCall, { name: 'click', args: { ref: 4 } });
   assert.equal(parsed.tokens, 320);
+
+  const gcParsed = parseGenerateContentResponse(
+    {
+      candidates: [
+        { content: { parts: [{ functionCall: { name: 'click', args: { ref: 9 } } }] } },
+      ],
+      usageMetadata: { totalTokenCount: 185 },
+    },
+    'gemini-flash-latest'
+  );
+  assert.deepEqual(gcParsed.toolCall, { name: 'click', args: { ref: 9 } });
+  assert.equal(gcParsed.tokens, 185);
+
+  const picked = pickBestAvailableModel(
+    ['models/gemini-embedding-001', 'models/gemini-4-hydrogen', 'models/gemini-3.5-flash-lite'],
+    'ask'
+  );
+  assert.equal(picked, 'gemini-3.5-flash-lite');
 });
 
 test('resolveQuickNavigation handles direct site commands without an LLM turn', () => {

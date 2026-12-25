@@ -93,7 +93,7 @@ interface GlanceBridge {
   setSidebarOpen(open: boolean): Promise<void>;
   setPanelOpen(open: boolean): Promise<void>;
   setCaptionsOpen(open: boolean): Promise<void>;
-  saveApiKey(apiKey: string, persist: boolean): Promise<void>;
+  saveApiKey(apiKey: string, persist: boolean): Promise<{ ok: boolean; model: string | null }>;
   previewPage(): Promise<ConsentPreview>;
   askPage(question: string | null): Promise<ResearchAnswer>;
   researchTabs(tabIds: string[], question: string): Promise<ResearchAnswer>;
@@ -215,7 +215,18 @@ function togglePanel(): void {
   panelOpen = !panelOpen;
   sidePanel.classList.toggle('hidden', !panelOpen);
   aiToggleBtn.classList.toggle('open', panelOpen);
+  if (panelOpen && latestState && !latestState.hasApiKey) {
+    selectPane('key');
+  }
   void window.glance.setPanelOpen(panelOpen);
+}
+
+function requireKeyInUi(reason: string): boolean {
+  if (latestState?.hasApiKey) return true;
+  if (!panelOpen) togglePanel();
+  selectPane('key');
+  keyStatus.textContent = `🔑 ${reason}`;
+  return false;
 }
 
 function renderAnswer(target: HTMLDivElement, res: ResearchAnswer): void {
@@ -354,9 +365,12 @@ function render(state: BrowserState): void {
   agentLogs.textContent = ag.logs.join('\n');
   agentLogs.scrollTop = agentLogs.scrollHeight;
 
-  keyStatus.textContent = state.hasApiKey
-    ? '✅ Gemini API key active (ready for Ask, Research & Agent).'
-    : 'No API key saved yet. Paste a free Google AI Studio key above.';
+  aiToggleBtn.textContent = state.hasApiKey ? '✨ AI' : '🔑 AI';
+  if (!state.hasApiKey && keyStatus.textContent.startsWith('No API key')) {
+    keyStatus.textContent = 'No API key saved yet. Paste a free Google AI Studio key above.';
+  } else if (state.hasApiKey && !keyStatus.textContent.includes('verified')) {
+    keyStatus.textContent = '✅ Gemini API key active (ready for Ask, Research, Agent, CC & Voice).';
+  }
 
   document.title = active?.title ? `${active.title} — Glance` : 'Glance';
 }
@@ -442,7 +456,9 @@ researchForm.addEventListener('submit', async (event) => {
 
 agentForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  void window.glance.agentStart(agentGoalInput.value, agentUrlInput.value || undefined);
+  void window.glance.agentStart(agentGoalInput.value, agentUrlInput.value || undefined).catch((err) => {
+    agentAnswer.textContent = err instanceof Error ? err.message : String(err);
+  });
 });
 
 agentPauseBtn.addEventListener('click', () => {
@@ -456,8 +472,16 @@ agentContinueBtn.addEventListener('click', () => void window.glance.agentResume(
 
 keyForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  await window.glance.saveApiKey(keyInput.value, keyPersist.checked);
-  keyInput.value = '';
+  keyStatus.textContent = 'Verifying Gemini API key…';
+  try {
+    const res = await window.glance.saveApiKey(keyInput.value, keyPersist.checked);
+    keyInput.value = '';
+    keyStatus.textContent = res.model
+      ? `✅ Key verified! Ready (active model: ${res.model}).`
+      : 'API key cleared.';
+  } catch (err) {
+    keyStatus.textContent = `❌ ${err instanceof Error ? err.message : String(err)}`;
+  }
 });
 
 window.addEventListener('keydown', (event) => {
@@ -513,6 +537,8 @@ async function toggleCaptions(): Promise<void> {
     await window.glance.setCaptionsOpen(false);
     return;
   }
+
+  if (!requireKeyInUi('Add a Gemini API key to enable Live Captions.')) return;
 
   captionsOn = true;
   captionTokens = 0;
@@ -593,6 +619,7 @@ function toggleVoice(): void {
     micRecorder.finish();
     return;
   }
+  if (!requireKeyInUi('Add a Gemini API key to enable Voice Agent.')) return;
   voiceToggleBtn.classList.add('listening');
   voiceToggleBtn.textContent = '⏹ Listening';
   panelVoiceBtn.textContent = '⏹ Stop & send';

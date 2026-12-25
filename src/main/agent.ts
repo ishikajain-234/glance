@@ -172,7 +172,7 @@ export class AgentController {
 
   constructor(
     private readonly getApiKey: () => string,
-    private readonly createAgentTab: () => { tabId: string; wc: WebContents },
+    private readonly createAgentTab: (initialUrl?: string) => { tabId: string; wc: WebContents },
     private readonly getWebContents: (tabId: string) => WebContents | null,
     private readonly onChanged: () => void
   ) {}
@@ -186,7 +186,9 @@ export class AgentController {
     if (!trimmed) throw new Error('Enter a goal for the agent.');
     if (this.isBusy()) throw new Error('An agent run is already active. Stop it first.');
 
-    const { tabId } = this.createAgentTab();
+    const quickNav = !startUrl ? resolveQuickNavigation(trimmed) : null;
+    const initialUrl = startUrl ?? quickNav?.url;
+    const { tabId } = this.createAgentTab(initialUrl);
     this.stopRequested = false;
     this.paused = false;
     this.prevSnapshot = null;
@@ -205,7 +207,7 @@ export class AgentController {
       finalAnswer: null,
     };
     this.onChanged();
-    void this.runLoop(startUrl);
+    void this.runLoop(initialUrl, Boolean(quickNav?.onlyOpen));
   }
 
   pause(): void {
@@ -251,28 +253,29 @@ export class AgentController {
     return ['running', 'paused', 'awaiting_approval', 'awaiting_human'].includes(this.state.status);
   }
 
-  private async runLoop(startUrl?: string): Promise<void> {
+  private async runLoop(initialUrl?: string, onlyOpen = false): Promise<void> {
     try {
       const apiKey = this.getApiKey();
       const tabId = this.state.tabId!;
       const wc = this.getWebContents(tabId);
       if (!wc) throw new Error('Agent tab is no longer available.');
 
-      const quickNav = !startUrl ? resolveQuickNavigation(this.state.goal) : null;
-      const initialUrl = startUrl ?? quickNav?.url;
-
       if (initialUrl) {
-        const msg = await openSafeUrl(wc, initialUrl);
-        this.log(msg);
-        this.history.push(msg);
+        this.log(`Loading ${initialUrl}…`);
+        this.history.push(`Opened ${initialUrl}`);
 
-        // Simple navigation goals like "open gmail" succeed immediately without needing an API call
-        if (quickNav?.onlyOpen) {
+        // Simple navigation goals like "open gmail" succeed immediately without waiting or LLM calls
+        if (onlyOpen) {
           this.state.finalAnswer = apiKey
             ? `Opened ${initialUrl}`
             : `Opened ${initialUrl} (add a Gemini API key in the Key tab for multi-step AI tasks)`;
           this.setStatus('done', this.state.finalAnswer);
           return;
+        }
+
+        // For multi-step goals, wait briefly for initial page render before Step 1 snapshot
+        for (let i = 0; i < 20 && wc.isLoading(); i++) {
+          await new Promise((r) => setTimeout(r, 250));
         }
       }
 

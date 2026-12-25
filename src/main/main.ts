@@ -4,7 +4,7 @@ import { app, BaseWindow, ipcMain, Menu, session, WebContentsView } from 'electr
 import { TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
-import { runGeminiTurn, transcribeAudioWav } from './ai';
+import { runGeminiTurn, transcribeAudioWav, verifyApiKey } from './ai';
 import { PrivacyShield } from './privacy';
 import { redactPii } from './redact';
 import { askOrSummarizePage, buildConsentPreview, researchAcrossTabs } from './research';
@@ -278,13 +278,21 @@ function registerIpc(): void {
     };
   });
 
-  ipcMain.handle('settings:set-api-key', (event, payload: unknown) => {
+  ipcMain.handle('settings:set-api-key', async (event, payload: unknown) => {
     assertTrustedIpc(event, shellUrl);
     const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
     if (typeof obj.apiKey !== 'string') throw new Error('Expected apiKey string');
+    const clean = obj.apiKey.trim();
     const persist = obj.persist !== false;
-    settings?.setApiKey(obj.apiKey, persist);
+    if (!clean) {
+      settings?.setApiKey('', persist);
+      pushState();
+      return { ok: true, model: null };
+    }
+    const model = await verifyApiKey(clean);
+    settings?.setApiKey(clean, persist);
     pushState();
+    return { ok: true, model };
   });
 
   ipcMain.handle('ai:preview', async (event) => {
@@ -498,8 +506,8 @@ async function createBrowserWindow(): Promise<void> {
 
   agent = new AgentController(
     () => settings?.getApiKey() ?? '',
-    () => {
-      const tabId = tabManager!.create(undefined, 'agent');
+    (initialUrl) => {
+      const tabId = tabManager!.create(initialUrl, 'agent');
       const wc = tabManager!.getWebContents(tabId)!;
       return { tabId, wc };
     },

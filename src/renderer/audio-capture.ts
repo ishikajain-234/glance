@@ -48,12 +48,15 @@ export class TabCaptionSession {
     this.ctx = new AudioContext();
     const source = this.ctx.createMediaStreamSource(this.stream);
     this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+    const silent = this.ctx.createGain();
+    silent.gain.value = 0; // Keep ScriptProcessor active without echoing audio back to speakers
     this.processor.onaudioprocess = (ev) => {
       if (!this.active) return;
       this.buffers.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
     };
     source.connect(this.processor);
-    this.processor.connect(this.ctx.destination);
+    this.processor.connect(silent);
+    silent.connect(this.ctx.destination);
     this.active = true;
 
     this.timer = window.setInterval(() => {
@@ -127,6 +130,8 @@ export class MicVoiceRecorder {
       this.ctx = new AudioContext();
       const source = this.ctx.createMediaStreamSource(this.stream);
       this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+      const silent = this.ctx.createGain();
+      silent.gain.value = 0;
       this.buffers = [];
       this.heardSpeech = false;
       this.lastSpeechAt = Date.now();
@@ -146,7 +151,8 @@ export class MicVoiceRecorder {
       };
 
       source.connect(this.processor);
-      this.processor.connect(this.ctx.destination);
+      this.processor.connect(silent);
+      silent.connect(this.ctx.destination);
     } catch (err) {
       this.cleanup();
       this.onError(err instanceof Error ? err.message : String(err));

@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('glance', {
   setSidebarOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-sidebar', open),
   setPanelOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-panel', open),
   setCaptionsOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-captions', open),
-  saveApiKey: (apiKey: string, persist: boolean): Promise<void> =>
+  saveApiKey: (apiKey: string, persist: boolean): Promise<{ ok: boolean; model: string | null }> =>
     ipcRenderer.invoke('settings:set-api-key', { apiKey, persist }),
   previewPage: (): Promise<ConsentPreview> => ipcRenderer.invoke('ai:preview'),
   askPage: (question: string | null): Promise<ResearchAnswer> =>
