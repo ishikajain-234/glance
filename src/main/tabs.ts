@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
-import { BaseWindow, session, WebContentsView } from 'electron';
-import { BrowserState, ResourceSummary, TabInfo, TabMode } from '../shared/types';
+import { BaseWindow, session, WebContents, WebContentsView } from 'electron';
+import { AgentState, BrowserState, ResourceSummary, TabInfo, TabMode } from '../shared/types';
 import { SearchEngine, searchOrigin, toUrl } from '../shared/url';
 import type { PrivacyShield } from './privacy';
 import type { SleepCandidate } from './resources';
@@ -60,6 +60,22 @@ export class TabManager {
     sleepingCount: 0,
     sleepMinutes: 10,
   });
+  private getExtraState: () => { hasApiKey: boolean; agent: AgentState } = () => ({
+    hasApiKey: false,
+    agent: {
+      status: 'idle',
+      tabId: null,
+      goal: '',
+      step: 0,
+      maxSteps: 15,
+      tokens: 0,
+      model: 'gemini-4-hydrogen',
+      logs: [],
+      pendingApproval: null,
+      handoffReason: null,
+      finalAnswer: null,
+    },
+  });
 
   constructor(
     private readonly win: BaseWindow,
@@ -77,6 +93,22 @@ export class TabManager {
 
   setResourceSummaryProvider(fn: () => ResourceSummary): void {
     this.getResourcesSummary = fn;
+  }
+
+  setExtraStateProvider(fn: () => { hasApiKey: boolean; agent: AgentState }): void {
+    this.getExtraState = fn;
+  }
+
+  getWebContents(id: string): WebContents | null {
+    const tab = this.tabs.get(id);
+    if (!tab || !tab.view || tab.view.webContents.isDestroyed()) return null;
+    return tab.view.webContents;
+  }
+
+  getActiveWebContents(): { tabId: string; wc: WebContents } | null {
+    if (!this.activeTabId) return null;
+    const wc = this.getWebContents(this.activeTabId);
+    return wc ? { tabId: this.activeTabId, wc } : null;
   }
 
   create(rawUrl?: string, mode: TabMode = 'normal'): string {
@@ -309,13 +341,16 @@ export class TabManager {
         loadMs: tab.loadMs,
       });
     }
+    const extra = this.getExtraState();
     return {
       tabs,
       activeTabId: this.activeTabId,
       searchEngine: this.searchEngine,
       shieldEnabled: this.shield.isEnabled(),
       totalBlocked: this.shield.getTotalBlocked(),
+      hasApiKey: extra.hasApiKey,
       resources: this.getResourcesSummary(),
+      agent: extra.agent,
     };
   }
 

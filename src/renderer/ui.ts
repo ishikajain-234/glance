@@ -21,13 +21,47 @@ interface ResourceSummary {
   sleepMinutes: number;
 }
 
+interface ConsentPreview {
+  title: string;
+  url: string;
+  estimatedTokens: number;
+  redactedCount: number;
+  injectionWarning: string | null;
+  snippet: string;
+}
+
+interface ResearchAnswer {
+  model: string;
+  answer: string;
+  tokens: number;
+  redactedCount: number;
+  injectionWarning: string | null;
+  sources: Array<{ index: number; tabId: string; title: string }>;
+}
+
+interface AgentState {
+  status: string;
+  tabId: string | null;
+  goal: string;
+  step: number;
+  maxSteps: number;
+  tokens: number;
+  model: string;
+  logs: string[];
+  pendingApproval: string | null;
+  handoffReason: string | null;
+  finalAnswer: string | null;
+}
+
 interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
   searchEngine: SearchEngine;
   shieldEnabled: boolean;
   totalBlocked: number;
+  hasApiKey: boolean;
   resources: ResourceSummary;
+  agent: AgentState;
 }
 
 interface GlanceBridge {
@@ -41,9 +75,20 @@ interface GlanceBridge {
   setSearchEngine(engine: SearchEngine): Promise<void>;
   toggleShield(): Promise<void>;
   setSleepMinutes(minutes: number): Promise<void>;
+  setPanelOpen(open: boolean): Promise<void>;
+  saveApiKey(apiKey: string, persist: boolean): Promise<void>;
+  previewPage(): Promise<ConsentPreview>;
+  askPage(question: string | null): Promise<ResearchAnswer>;
+  researchTabs(tabIds: string[], question: string): Promise<ResearchAnswer>;
+  agentStart(goal: string, startUrl?: string): Promise<void>;
+  agentPause(): Promise<void>;
+  agentResume(): Promise<void>;
+  agentStop(): Promise<void>;
+  agentApprove(allowed: boolean): Promise<void>;
   getState(): Promise<BrowserState>;
   onStateChange(listener: (state: BrowserState) => void): () => void;
   onFocusAddressBar(listener: () => void): () => void;
+  onTogglePanel(listener: () => void): () => void;
 }
 
 declare global {
@@ -52,27 +97,104 @@ declare global {
   }
 }
 
-const tabList = document.getElementById('tab-list') as HTMLDivElement;
-const newTabBtn = document.getElementById('new-tab-btn') as HTMLButtonElement;
-const newPrivateBtn = document.getElementById('new-private-btn') as HTMLButtonElement;
-const backBtn = document.getElementById('back-btn') as HTMLButtonElement;
-const fwdBtn = document.getElementById('fwd-btn') as HTMLButtonElement;
-const reloadBtn = document.getElementById('reload-btn') as HTMLButtonElement;
-const urlForm = document.getElementById('url-form') as HTMLFormElement;
-const urlInput = document.getElementById('url-input') as HTMLInputElement;
-const engineSelect = document.getElementById('engine-select') as HTMLSelectElement;
-const shieldBtn = document.getElementById('shield-btn') as HTMLButtonElement;
-const statusPrivacy = document.getElementById('status-privacy') as HTMLSpanElement;
-const statusLoad = document.getElementById('status-load') as HTMLSpanElement;
-const statusRam = document.getElementById('status-ram') as HTMLSpanElement;
-const sleepSelect = document.getElementById('sleep-select') as HTMLSelectElement;
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-function focusUrlBar(): void {
-  urlInput.focus();
-  urlInput.select();
+const tabList = $<HTMLDivElement>('tab-list');
+const newTabBtn = $<HTMLButtonElement>('new-tab-btn');
+const newPrivateBtn = $<HTMLButtonElement>('new-private-btn');
+const backBtn = $<HTMLButtonElement>('back-btn');
+const fwdBtn = $<HTMLButtonElement>('fwd-btn');
+const reloadBtn = $<HTMLButtonElement>('reload-btn');
+const urlForm = $<HTMLFormElement>('url-form');
+const urlInput = $<HTMLInputElement>('url-input');
+const engineSelect = $<HTMLSelectElement>('engine-select');
+const shieldBtn = $<HTMLButtonElement>('shield-btn');
+const aiToggleBtn = $<HTMLButtonElement>('ai-toggle-btn');
+const sidePanel = $<HTMLElement>('side-panel');
+
+const previewBtn = $<HTMLButtonElement>('preview-btn');
+const summarizeBtn = $<HTMLButtonElement>('summarize-btn');
+const consentBox = $<HTMLDivElement>('consent-box');
+const askForm = $<HTMLFormElement>('ask-form');
+const askInput = $<HTMLTextAreaElement>('ask-input');
+const askOutput = $<HTMLDivElement>('ask-output');
+
+const researchTabList = $<HTMLDivElement>('research-tab-list');
+const researchForm = $<HTMLFormElement>('research-form');
+const researchInput = $<HTMLTextAreaElement>('research-input');
+const researchOutput = $<HTMLDivElement>('research-output');
+
+const agentForm = $<HTMLFormElement>('agent-form');
+const agentUrlInput = $<HTMLInputElement>('agent-url-input');
+const agentGoalInput = $<HTMLTextAreaElement>('agent-goal-input');
+const agentStartBtn = $<HTMLButtonElement>('agent-start-btn');
+const agentPauseBtn = $<HTMLButtonElement>('agent-pause-btn');
+const agentStopBtn = $<HTMLButtonElement>('agent-stop-btn');
+const agentMeta = $<HTMLDivElement>('agent-meta');
+const agentApprovalCard = $<HTMLDivElement>('agent-approval-card');
+const agentApprovalText = $<HTMLDivElement>('agent-approval-text');
+const agentAllowBtn = $<HTMLButtonElement>('agent-allow-btn');
+const agentDenyBtn = $<HTMLButtonElement>('agent-deny-btn');
+const agentHandoffCard = $<HTMLDivElement>('agent-handoff-card');
+const agentHandoffText = $<HTMLDivElement>('agent-handoff-text');
+const agentContinueBtn = $<HTMLButtonElement>('agent-continue-btn');
+const agentAnswer = $<HTMLDivElement>('agent-answer');
+const agentLogs = $<HTMLPreElement>('agent-logs');
+
+const keyForm = $<HTMLFormElement>('key-form');
+const keyInput = $<HTMLInputElement>('key-input');
+const keyPersist = $<HTMLInputElement>('key-persist');
+const keyStatus = $<HTMLDivElement>('key-status');
+
+const statusPrivacy = $<HTMLSpanElement>('status-privacy');
+const statusLoad = $<HTMLSpanElement>('status-load');
+const statusRam = $<HTMLSpanElement>('status-ram');
+const sleepSelect = $<HTMLSelectElement>('sleep-select');
+
+let panelOpen = false;
+let latestState: BrowserState | null = null;
+
+function togglePanel(): void {
+  panelOpen = !panelOpen;
+  sidePanel.classList.toggle('hidden', !panelOpen);
+  aiToggleBtn.classList.toggle('open', panelOpen);
+  void window.glance.setPanelOpen(panelOpen);
+}
+
+function renderAnswer(target: HTMLDivElement, res: ResearchAnswer): void {
+  target.replaceChildren();
+  if (res.injectionWarning) {
+    const warn = document.createElement('div');
+    warn.className = 'card alert';
+    warn.textContent = `⚠️ ${res.injectionWarning}`;
+    target.appendChild(warn);
+  }
+  const meta = document.createElement('div');
+  meta.className = 'pane-note';
+  meta.textContent = `${res.model} · ${res.tokens} tokens · ${res.redactedCount} PII masked`;
+  target.appendChild(meta);
+
+  const body = document.createElement('div');
+  body.textContent = res.answer;
+  target.appendChild(body);
+
+  if (res.sources.length > 0) {
+    const srcRow = document.createElement('div');
+    srcRow.style.marginTop = '8px';
+    for (const s of res.sources) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cite-btn';
+      btn.textContent = `[${s.index}] ${s.title.slice(0, 28)}`;
+      btn.addEventListener('click', () => void window.glance.activateTab(s.tabId));
+      srcRow.appendChild(btn);
+    }
+    target.appendChild(srcRow);
+  }
 }
 
 function render(state: BrowserState): void {
+  latestState = state;
   tabList.replaceChildren();
   for (const tab of state.tabs) {
     const el = document.createElement('div');
@@ -80,16 +202,13 @@ function render(state: BrowserState): void {
       'tab' +
       (tab.id === state.activeTabId ? ' active' : '') +
       (tab.mode === 'private' ? ' private' : '') +
+      (tab.mode === 'agent' ? ' agent' : '') +
       (tab.isSleeping ? ' sleeping' : '');
     el.addEventListener('click', () => void window.glance.activateTab(tab.id));
 
-    if (tab.isSleeping) {
-      const zzz = document.createElement('span');
-      zzz.textContent = '💤';
-      el.appendChild(zzz);
-    } else if (tab.mode === 'private') {
+    if (tab.isSleeping || tab.mode !== 'normal') {
       const icon = document.createElement('span');
-      icon.textContent = '🕶';
+      icon.textContent = tab.isSleeping ? '💤' : tab.mode === 'private' ? '🕶' : '🤖';
       el.appendChild(icon);
     }
 
@@ -108,8 +227,26 @@ function render(state: BrowserState): void {
       void window.glance.closeTab(tab.id);
     });
     el.appendChild(close);
-
     tabList.appendChild(el);
+  }
+
+  // Update Research tab checkboxes while preserving checked state
+  const prevChecked = new Set(
+    Array.from(researchTabList.querySelectorAll<HTMLInputElement>('input:checked')).map((i) => i.value)
+  );
+  researchTabList.replaceChildren();
+  for (const tab of state.tabs) {
+    if (tab.isSleeping) continue;
+    const label = document.createElement('label');
+    label.className = 'checkbox-row';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = tab.id;
+    cb.checked = prevChecked.size > 0 ? prevChecked.has(tab.id) : tab.id === state.activeTabId;
+    const txt = document.createElement('span');
+    txt.textContent = tab.title.slice(0, 38);
+    label.append(cb, txt);
+    researchTabList.appendChild(label);
   }
 
   const active = state.tabs.find((t) => t.id === state.activeTabId);
@@ -123,12 +260,11 @@ function render(state: BrowserState): void {
     urlInput.value = active.url;
   }
 
-  const isPrivate = active?.mode === 'private';
   const blockedHere = active?.blockedCount ?? 0;
   if (!state.shieldEnabled) {
     shieldBtn.textContent = '🛡 Off';
     shieldBtn.className = 'badge off';
-  } else if (isPrivate) {
+  } else if (active?.mode === 'private') {
     shieldBtn.textContent = `🕶 Private · 🛡 ${blockedHere}`;
     shieldBtn.className = 'badge private';
   } else {
@@ -144,11 +280,45 @@ function render(state: BrowserState): void {
       ? `RAM: ${totalRamMb} MB · 💤 ${sleepingCount} sleeping (~${savedRamMb} MB freed)`
       : `RAM: ${totalRamMb} MB`;
 
+  // Agent UI
+  const ag = state.agent;
+  const busy = ['running', 'paused', 'awaiting_approval', 'awaiting_human'].includes(ag.status);
+  agentStartBtn.disabled = busy;
+  agentPauseBtn.textContent = ag.status === 'paused' ? 'Resume' : 'Pause';
+  agentPauseBtn.disabled = !['running', 'paused'].includes(ag.status);
+  agentStopBtn.disabled = !busy;
+  agentMeta.textContent = `Status: ${ag.status} · Step ${ag.step}/${ag.maxSteps} · ${ag.tokens} tokens (${ag.model})`;
+  agentApprovalCard.classList.toggle('hidden', !ag.pendingApproval);
+  if (ag.pendingApproval) agentApprovalText.textContent = `⚠️ Confirm risky action: ${ag.pendingApproval}`;
+  agentHandoffCard.classList.toggle('hidden', !ag.handoffReason);
+  if (ag.handoffReason) agentHandoffText.textContent = `✋ Human needed in 🤖 tab: ${ag.handoffReason}`;
+  agentAnswer.textContent = ag.finalAnswer ? `Answer: ${ag.finalAnswer}` : '';
+  agentLogs.textContent = ag.logs.join('\n');
+  agentLogs.scrollTop = agentLogs.scrollHeight;
+
+  keyStatus.textContent = state.hasApiKey
+    ? '✅ Gemini API key configured (ready for Ask, Research & Agent).'
+    : 'No API key saved yet. Paste a free Google AI Studio key above.';
+
   document.title = active?.title ? `${active.title} — Glance` : 'Glance';
+}
+
+// Panel tab switching
+for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.panel-tab'))) {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.panel;
+    for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('.panel-tab'))) {
+      b.classList.toggle('active', b === btn);
+    }
+    for (const pane of Array.from(document.querySelectorAll<HTMLElement>('.pane'))) {
+      pane.classList.toggle('hidden', pane.id !== `pane-${target}`);
+    }
+  });
 }
 
 newTabBtn.addEventListener('click', () => void window.glance.createTab('normal'));
 newPrivateBtn.addEventListener('click', () => void window.glance.createTab('private'));
+aiToggleBtn.addEventListener('click', togglePanel);
 
 urlForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -157,13 +327,11 @@ urlForm.addEventListener('submit', (event) => {
 });
 
 engineSelect.addEventListener('change', () => {
-  const val = engineSelect.value;
-  const engine: SearchEngine = val === 'google' || val === 'duckduckgo' ? val : 'brave';
-  void window.glance.setSearchEngine(engine);
+  const v = engineSelect.value;
+  void window.glance.setSearchEngine(v === 'google' || v === 'duckduckgo' ? v : 'brave');
 });
 
 shieldBtn.addEventListener('click', () => void window.glance.toggleShield());
-
 sleepSelect.addEventListener('change', () => {
   const mins = Number(sleepSelect.value);
   if (Number.isFinite(mins)) void window.glance.setSleepMinutes(mins);
@@ -173,14 +341,85 @@ backBtn.addEventListener('click', () => void window.glance.back());
 fwdBtn.addEventListener('click', () => void window.glance.forward());
 reloadBtn.addEventListener('click', () => void window.glance.reload());
 
-window.addEventListener('keydown', (event) => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
-    event.preventDefault();
-    focusUrlBar();
+previewBtn.addEventListener('click', async () => {
+  consentBox.classList.remove('hidden');
+  consentBox.textContent = 'Reading page snapshot…';
+  try {
+    const p = await window.glance.previewPage();
+    consentBox.textContent =
+      `Will send ~${p.estimatedTokens} tokens from "${p.title}" (${p.redactedCount} PII masked)` +
+      (p.injectionWarning ? `\n⚠️ ${p.injectionWarning}` : '') +
+      `\n\n${p.snippet}`;
+  } catch (err) {
+    consentBox.textContent = err instanceof Error ? err.message : String(err);
   }
 });
 
-window.glance.onFocusAddressBar(focusUrlBar);
+summarizeBtn.addEventListener('click', async () => {
+  askOutput.textContent = 'Summarizing with gemini-3.5-flash-lite…';
+  try {
+    renderAnswer(askOutput, await window.glance.askPage(null));
+  } catch (err) {
+    askOutput.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+askForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const q = askInput.value.trim();
+  if (!q) return;
+  askOutput.textContent = 'Thinking with gemini-3.5-flash-lite…';
+  try {
+    renderAnswer(askOutput, await window.glance.askPage(q));
+  } catch (err) {
+    askOutput.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+researchForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const ids = Array.from(researchTabList.querySelectorAll<HTMLInputElement>('input:checked')).map((i) => i.value);
+  researchOutput.textContent = 'Synthesizing across tabs with gemini-4-neon…';
+  try {
+    renderAnswer(researchOutput, await window.glance.researchTabs(ids, researchInput.value));
+  } catch (err) {
+    researchOutput.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+agentForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void window.glance.agentStart(agentGoalInput.value, agentUrlInput.value || undefined);
+});
+
+agentPauseBtn.addEventListener('click', () => {
+  if (latestState?.agent.status === 'paused') void window.glance.agentResume();
+  else void window.glance.agentPause();
+});
+agentStopBtn.addEventListener('click', () => void window.glance.agentStop());
+agentAllowBtn.addEventListener('click', () => void window.glance.agentApprove(true));
+agentDenyBtn.addEventListener('click', () => void window.glance.agentApprove(false));
+agentContinueBtn.addEventListener('click', () => void window.glance.agentResume());
+
+keyForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  await window.glance.saveApiKey(keyInput.value, keyPersist.checked);
+  keyInput.value = '';
+});
+
+window.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
+    event.preventDefault();
+    urlInput.focus();
+    urlInput.select();
+  }
+});
+
+window.glance.onFocusAddressBar(() => {
+  urlInput.focus();
+  urlInput.select();
+});
+window.glance.onTogglePanel(togglePanel);
 window.glance.onStateChange(render);
 void window.glance.getState().then(render);
 

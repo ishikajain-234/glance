@@ -39,10 +39,91 @@
           <button id="shield-btn" type="button" class="badge" title="Toggle ad/tracker shield">
             🛡 0
           </button>
+          <button id="ai-toggle-btn" type="button" class="ai-btn" title="Toggle AI Side Panel (Cmd+J)">
+            ✨ AI
+          </button>
         </header>
       </div>
 
-      <div class="workspace-spacer"></div>
+      <div class="workspace-row">
+        <div class="workspace-spacer"></div>
+        <aside id="side-panel" class="side-panel hidden" aria-label="AI Side Panel">
+          <div class="panel-tabs">
+            <button type="button" class="panel-tab active" data-panel="ask">Ask</button>
+            <button type="button" class="panel-tab" data-panel="research">Research</button>
+            <button type="button" class="panel-tab" data-panel="agent">Agent</button>
+            <button type="button" class="panel-tab" data-panel="key">Key</button>
+          </div>
+
+          <!-- Ask / Summarize -->
+          <section id="pane-ask" class="pane">
+            <div class="pane-note">Model orchestrator: <code>gemini-3.5-flash-lite</code> · PII redacted</div>
+            <div class="row-actions">
+              <button id="preview-btn" type="button">Preview payload</button>
+              <button id="summarize-btn" type="button" class="primary">Summarize page</button>
+            </div>
+            <div id="consent-box" class="card hidden"></div>
+            <form id="ask-form" class="stack">
+              <textarea id="ask-input" rows="3" placeholder="Ask a question about this page…"></textarea>
+              <button type="submit" class="primary">Ask</button>
+            </form>
+            <div id="ask-output" class="output"></div>
+          </section>
+
+          <!-- Multi-tab Research -->
+          <section id="pane-research" class="pane hidden">
+            <div class="pane-note">Model orchestrator: <code>gemini-4-neon</code> · cross-tab synthesis</div>
+            <div id="research-tab-list" class="check-list"></div>
+            <form id="research-form" class="stack">
+              <textarea id="research-input" rows="3" placeholder="Compare or synthesize selected tabs…"></textarea>
+              <button type="submit" class="primary">Research selected tabs</button>
+            </form>
+            <div id="research-output" class="output"></div>
+          </section>
+
+          <!-- Controlled AI Agent -->
+          <section id="pane-agent" class="pane hidden">
+            <div class="pane-note">Model orchestrator: <code>gemini-4-hydrogen</code> · isolated 🤖 partition</div>
+            <form id="agent-form" class="stack">
+              <input id="agent-url-input" type="text" placeholder="Optional start URL (e.g. https://books.toscrape.com)" />
+              <textarea id="agent-goal-input" rows="3" placeholder="Goal for the agent…"></textarea>
+              <div class="row-actions">
+                <button id="agent-start-btn" type="submit" class="primary">Start</button>
+                <button id="agent-pause-btn" type="button">Pause</button>
+                <button id="agent-stop-btn" type="button" class="danger">Stop</button>
+              </div>
+            </form>
+            <div id="agent-meta" class="meta-line">Idle · 0 tokens</div>
+            <div id="agent-approval-card" class="card alert hidden">
+              <div id="agent-approval-text"></div>
+              <div class="row-actions">
+                <button id="agent-allow-btn" type="button" class="primary">Allow</button>
+                <button id="agent-deny-btn" type="button" class="danger">Deny</button>
+              </div>
+            </div>
+            <div id="agent-handoff-card" class="card info hidden">
+              <div id="agent-handoff-text"></div>
+              <button id="agent-continue-btn" type="button" class="primary">I finished — Continue</button>
+            </div>
+            <div id="agent-answer" class="output"></div>
+            <pre id="agent-logs" class="logs"></pre>
+          </section>
+
+          <!-- API Key / Privacy Settings -->
+          <section id="pane-key" class="pane hidden">
+            <div class="pane-note">Stored encrypted in macOS Keychain via <code>safeStorage</code> (<code>store: false</code> on API calls).</div>
+            <form id="key-form" class="stack">
+              <input id="key-input" type="password" placeholder="Paste Gemini API key…" />
+              <label class="checkbox-row">
+                <input id="key-persist" type="checkbox" checked />
+                Save encrypted in macOS Keychain (uncheck for RAM-only)
+              </label>
+              <button type="submit" class="primary">Save API Key</button>
+            </form>
+            <div id="key-status" class="card">No API key saved yet.</div>
+          </section>
+        </aside>
+      </div>
 
       <footer class="statusbar">
         <span id="status-privacy">🛡 Total blocked: 0</span>

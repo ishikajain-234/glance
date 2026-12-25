@@ -27,11 +27,55 @@ export interface ResourceSummary {
   sleepMinutes: number;
 }
 
+export interface ConsentPreview {
+  title: string;
+  url: string;
+  estimatedTokens: number;
+  redactedCount: number;
+  injectionWarning: string | null;
+  snippet: string;
+}
+
+export interface ResearchAnswer {
+  model: string;
+  answer: string;
+  tokens: number;
+  redactedCount: number;
+  injectionWarning: string | null;
+  sources: Array<{ index: number; tabId: string; title: string }>;
+}
+
+export type AgentStatus =
+  | 'idle'
+  | 'running'
+  | 'paused'
+  | 'awaiting_approval'
+  | 'awaiting_human'
+  | 'done'
+  | 'stopped'
+  | 'error';
+
+export interface AgentState {
+  status: AgentStatus;
+  tabId: string | null;
+  goal: string;
+  step: number;
+  maxSteps: number;
+  tokens: number;
+  model: string;
+  logs: string[];
+  pendingApproval: string | null;
+  handoffReason: string | null;
+  finalAnswer: string | null;
+}
+
 export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
   searchEngine: SearchEngine;
   shieldEnabled: boolean;
   totalBlocked: number;
+  hasApiKey: boolean;
   resources: ResourceSummary;
+  agent: AgentState;
 }

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BrowserState, TabMode } from '../shared/types';
+import type { BrowserState, ConsentPreview, ResearchAnswer, TabMode } from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
 /**
@@ -20,6 +20,20 @@ contextBridge.exposeInMainWorld('glance', {
   toggleShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-shield'),
   setSleepMinutes: (minutes: number): Promise<void> =>
     ipcRenderer.invoke('resources:set-sleep', minutes),
+  setPanelOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-panel', open),
+  saveApiKey: (apiKey: string, persist: boolean): Promise<void> =>
+    ipcRenderer.invoke('settings:set-api-key', { apiKey, persist }),
+  previewPage: (): Promise<ConsentPreview> => ipcRenderer.invoke('ai:preview'),
+  askPage: (question: string | null): Promise<ResearchAnswer> =>
+    ipcRenderer.invoke('ai:ask', question),
+  researchTabs: (tabIds: string[], question: string): Promise<ResearchAnswer> =>
+    ipcRenderer.invoke('ai:research', { tabIds, question }),
+  agentStart: (goal: string, startUrl?: string): Promise<void> =>
+    ipcRenderer.invoke('agent:start', { goal, startUrl }),
+  agentPause: (): Promise<void> => ipcRenderer.invoke('agent:pause'),
+  agentResume: (): Promise<void> => ipcRenderer.invoke('agent:resume'),
+  agentStop: (): Promise<void> => ipcRenderer.invoke('agent:stop'),
+  agentApprove: (allowed: boolean): Promise<void> => ipcRenderer.invoke('agent:approve', allowed),
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('tabs:state'),
   onStateChange: (listener: (state: BrowserState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => listener(state);
@@ -30,5 +44,10 @@ contextBridge.exposeInMainWorld('glance', {
     const handler = () => listener();
     ipcRenderer.on('ui:focus-url', handler);
     return () => ipcRenderer.removeListener('ui:focus-url', handler);
+  },
+  onTogglePanel: (listener: () => void): (() => void) => {
+    const handler = () => listener();
+    ipcRenderer.on('ui:toggle-panel', handler);
+    return () => ipcRenderer.removeListener('ui:toggle-panel', handler);
   },
 });

@@ -3,7 +3,9 @@ import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, ipcMain, Menu, session, WebContentsView } from 'electron';
 import { TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
+import { AgentController } from './agent';
 import { PrivacyShield } from './privacy';
+import { askOrSummarizePage, buildConsentPreview, researchAcrossTabs } from './research';
 import { ResourceMonitor } from './resources';
 import {
   assertTrustedIpc,
@@ -16,7 +18,8 @@ import { SettingsStore } from './settings';
 import { TabManager } from './tabs';
 
 const CHROME_HEIGHT = 86; // 34px tab strip + 52px navigation bar
-const STATUS_HEIGHT = 26; // bottom status bar (RAM, sleep, shield stats)
+const STATUS_HEIGHT = 26; // bottom status bar
+const PANEL_WIDTH = 360;  // collapsible right AI side panel
 
 // Must run before app is ready so Chromium sandboxes all renderer processes.
 enableGlobalSecurity(app);
@@ -34,14 +37,17 @@ let tabManager: TabManager | null = null;
 let settings: SettingsStore | null = null;
 let shield: PrivacyShield | null = null;
 let resources: ResourceMonitor | null = null;
+let agent: AgentController | null = null;
+let panelOpen = false;
 
 function getContentRect(): Electron.Rectangle {
   if (!mainWindow) return { x: 0, y: CHROME_HEIGHT, width: 1280, height: 708 };
   const { width, height } = mainWindow.getContentBounds();
+  const sideWidth = panelOpen ? PANEL_WIDTH : 0;
   return {
     x: 0,
     y: CHROME_HEIGHT,
-    width,
+    width: Math.max(240, width - sideWidth),
     height: Math.max(0, height - CHROME_HEIGHT - STATUS_HEIGHT),
   };
 }
@@ -54,7 +60,6 @@ function pushState(): void {
 function layout(): void {
   if (!mainWindow || !shellView) return;
   const { width, height } = mainWindow.getContentBounds();
-  // Shell fills the entire window underneath; the active web tab sits in the middle rectangle.
   shellView.setBounds({ x: 0, y: 0, width, height });
   tabManager?.layout();
 }
@@ -134,16 +139,95 @@ function registerIpc(): void {
     resources?.setSleepMinutes(minutes);
   });
 
+  ipcMain.handle('ui:set-panel', (event, open: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    panelOpen = Boolean(open);
+    layout();
+  });
+
+  ipcMain.handle('settings:set-api-key', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    if (typeof obj.apiKey !== 'string') throw new Error('Expected apiKey string');
+    const persist = obj.persist !== false;
+    settings?.setApiKey(obj.apiKey, persist);
+    pushState();
+  });
+
+  ipcMain.handle('ai:preview', async (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const active = tabManager?.getActiveWebContents();
+    if (!active) throw new Error('No active tab');
+    return buildConsentPreview(active.wc);
+  });
+
+  ipcMain.handle('ai:ask', async (event, question: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const active = tabManager?.getActiveWebContents();
+    if (!active) throw new Error('No active tab');
+    const q = typeof question === 'string' && question.trim() ? question.trim() : null;
+    return askOrSummarizePage({
+      wc: active.wc,
+      tabId: active.tabId,
+      apiKey: settings?.getApiKey() ?? '',
+      question: q,
+    });
+  });
+
+  ipcMain.handle('ai:research', async (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const rawIds = Array.isArray(obj.tabIds) ? obj.tabIds.filter((x): x is string => typeof x === 'string') : [];
+    const question = typeof obj.question === 'string' ? obj.question.trim() : '';
+    if (!question) throw new Error('Enter a research question.');
+
+    const state = tabManager?.getState();
+    const tabs = rawIds
+      .map((id) => {
+        const wc = tabManager?.getWebContents(id);
+        const info = state?.tabs.find((t) => t.id === id);
+        return wc && info ? { tabId: id, title: info.title, wc } : null;
+      })
+      .filter((x): x is { tabId: string; title: string; wc: Electron.WebContents } => x !== null);
+
+    return researchAcrossTabs({
+      tabs,
+      apiKey: settings?.getApiKey() ?? '',
+      question,
+    });
+  });
+
+  ipcMain.handle('agent:start', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const goal = typeof obj.goal === 'string' ? obj.goal : '';
+    const startUrl = typeof obj.startUrl === 'string' && obj.startUrl.trim() ? obj.startUrl.trim() : undefined;
+    agent?.start(goal, startUrl);
+  });
+
+  ipcMain.handle('agent:pause', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    agent?.pause();
+  });
+
+  ipcMain.handle('agent:resume', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    agent?.resume();
+  });
+
+  ipcMain.handle('agent:stop', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    agent?.stop();
+  });
+
+  ipcMain.handle('agent:approve', (event, allowed: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    agent?.resolveApproval(Boolean(allowed));
+  });
+
   ipcMain.handle('tabs:state', (event) => {
     assertTrustedIpc(event, shellUrl);
-    return tabManager?.getState() ?? {
-      tabs: [],
-      activeTabId: null,
-      searchEngine: 'brave',
-      shieldEnabled: true,
-      totalBlocked: 0,
-      resources: { totalRamMb: 0, savedRamMb: 0, sleepingCount: 0, sleepMinutes: 10 },
-    };
+    return tabManager!.getState();
   });
 }
 
@@ -174,6 +258,16 @@ function installMenu(): void {
       ],
     },
     { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        {
+          label: 'Toggle AI Panel',
+          accelerator: 'CmdOrCtrl+J',
+          click: () => shellView?.webContents.send('ui:toggle-panel'),
+        },
+      ],
+    },
     {
       label: 'Navigation',
       submenu: [
@@ -228,8 +322,8 @@ async function createBrowserWindow(): Promise<void> {
   mainWindow = new BaseWindow({
     width: 1280,
     height: 820,
-    minWidth: 720,
-    minHeight: 500,
+    minWidth: 780,
+    minHeight: 540,
     title: 'Glance',
   });
 
@@ -254,7 +348,23 @@ async function createBrowserWindow(): Promise<void> {
     (id) => tabManager?.sleep(id),
     pushState
   );
+
+  agent = new AgentController(
+    () => settings?.getApiKey() ?? '',
+    () => {
+      const tabId = tabManager!.create(undefined, 'agent');
+      const wc = tabManager!.getWebContents(tabId)!;
+      return { tabId, wc };
+    },
+    (id) => tabManager?.getWebContents(id) ?? null,
+    pushState
+  );
+
   tabManager.setResourceSummaryProvider(() => resources!.getSummary());
+  tabManager.setExtraStateProvider(() => ({
+    hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
+    agent: agent!.getState(),
+  }));
 
   layout();
   await shellView.webContents.loadFile(shellHtmlPath);
@@ -269,6 +379,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  agent?.stop();
   resources?.stop();
   if (process.platform !== 'darwin') app.quit();
 });

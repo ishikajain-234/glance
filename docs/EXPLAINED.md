@@ -94,5 +94,29 @@ This document grows after every milestone so you understand **every file and lin
 - **`pickTabsToSleep`**: Every 15 seconds checks idle tabs past `sleepMinutes`, skipping the active tab, agent tabs, audible tabs (`isCurrentlyAudible()`), and already sleeping tabs.
 - **Real process destruction**: Calling `wc.close()` destroys the tab's Chromium renderer process (unlike simple JS throttling), freeing real RAM. Right before closing it, `ResourceMonitor` records that PID's measured `workingSetSize` from `app.getAppMetrics()` so the status bar reports **measured** MB freed. Clicking a sleeping `💤` tab recreates its `WebContentsView` and reloads its saved URL.
 
+---
+
+## Day 4: Page Understanding, Model Orchestration, Research & Controlled Agent
+
+### 1. PII Redaction (`src/main/redact.ts`)
+- Before any page snapshot leaves your computer to Gemini, `redactPii()` masks emails (`[EMAIL]`), phone numbers (`[PHONE]`), and card numbers (`[CARD]`) validated with `passesLuhn()` (so prices like `$1299` or timestamps aren't falsely masked).
+
+### 2. Page Snapshot, Diffs & Prompt-Injection Scanner (`src/main/page-reader.ts`)
+- **`collectPageInDom()`**: Runs inside the web tab via `executeJavaScript`. It collects only visible interactive elements, tags each with `data-glance-ref="N"`, and extracts readable text plus samples of hidden DOM elements (`display:none`, `opacity:0`, tiny font).
+- **`diffSnapshots(prev, next)`**: On agent steps after step 1, if the URL hasn't changed, sends `+ added` / `- removed` elements instead of re-sending the entire page text — saving tokens per turn.
+- **`scanForInjection(snap)`**: Checks visible and hidden text for prompt-injection phrases like *"ignore previous instructions"* and raises a UI warning.
+
+### 3. Task-Based Model Orchestration (`src/main/ai.ts`)
+- Uses plain `fetch` against `https://generativelanguage.googleapis.com/v1/interactions` with `store: false` (so Google retains nothing).
+- **`selectModelForTask`**:
+  - `ask` / `summarize` → `gemini-3.5-flash-lite` (fast, lowest cost)
+  - `agent` → `gemini-4-hydrogen` (balanced tool-calling & reasoning)
+  - `research` → `gemini-4-neon` (multi-tab synthesis)
+
+### 4. Trusted Actions & Controlled Agent (`src/main/page-actions.ts`, `risk.ts`, `agent.ts`)
+- **Trusted events**: Instead of `el.click()`, `clickRef` finds the element's center and dispatches Chromium `sendInputEvent` mouse events (`typeIntoRef` uses `insertText`), which works cleanly on modern React/SPA sites.
+- **Safety gates**: Agent runs in its own isolated `agent-<id>` partition (`🤖` tab) so it has **no access** to your personal cookies. `isRiskyAction` pauses for human **Allow / Deny** on purchase/delete/submit/password targets, `ask_human` pauses for logins/CAPTCHAs, and the loop caps at 15 steps with Pause/Resume/Stop.
+
+
 
 
