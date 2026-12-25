@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveQuickNavigation } from '../src/main/agent';
 import {
+  getModelChainForTask,
+  isTransientCapacityError,
   parseGenerateContentResponse,
   parseInteractionResponse,
   pickBestAvailableModel,
@@ -133,6 +135,11 @@ test('AI model orchestrator picks task-appropriate models and parses steps', () 
     'ask'
   );
   assert.equal(picked, 'gemini-3.5-flash-lite');
+
+  assert.equal(isTransientCapacityError(429, ''), true);
+  assert.equal(isTransientCapacityError(503, 'currently experiencing high demand'), true);
+  assert.equal(isTransientCapacityError(401, 'API key invalid'), false);
+  assert.equal(getModelChainForTask('agent').length >= 3, true);
 });
 
 test('resolveQuickNavigation handles direct site commands without an LLM turn', () => {

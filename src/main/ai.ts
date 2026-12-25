@@ -1,21 +1,32 @@
 /**
- * Gemini API client with task-based model orchestration (`store: false` on Interactions)
- * AND automatic fallback to `v1beta/models/:generateContent` with live model discovery,
- * so any valid Gemini API key works regardless of which model tier it has access to.
+ * Gemini API client with task-based model orchestration (`store: false` on Interactions),
+ * automatic failover across healthy Gemini models on 429/503 capacity spikes,
+ * and `v1beta/models/:generateContent` fallback with live model discovery.
  */
 
 export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research' | 'transcribe';
 
-export const MODEL_BY_TASK: Record<AiTaskKind, string> = {
-  ask: 'gemini-3.5-flash-lite',
-  summarize: 'gemini-3.5-flash-lite',
-  agent: 'gemini-4-hydrogen',
-  research: 'gemini-4-neon',
-  transcribe: 'gemini-transcribe-1',
+export const MODEL_CHAIN_BY_TASK: Record<AiTaskKind, string[]> = {
+  ask: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon'],
+  summarize: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon'],
+  agent: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.5-flash-lite', 'gemini-4-carbon'],
+  research: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.5-flash-lite'],
+  transcribe: ['gemini-transcribe-1', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
 };
 
 export function selectModelForTask(task: AiTaskKind): string {
-  return MODEL_BY_TASK[task];
+  return MODEL_CHAIN_BY_TASK[task][0];
+}
+
+export function getModelChainForTask(task: AiTaskKind): string[] {
+  return [...MODEL_CHAIN_BY_TASK[task]];
+}
+
+export function isTransientCapacityError(status: number, message = ''): boolean {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  return /high demand|overloaded|temporarily|rate limit|quota|unavailable|resource exhausted/i.test(message);
 }
 
 export interface ToolDeclaration {
@@ -127,7 +138,7 @@ export function parseGenerateContentResponse(data: GenerateContentResponse, mode
 }
 
 /**
- * Pure helper: picks the best available Gemini `generateContent` model from `/v1beta/models`.
+ * Pure helper: picks ordered candidate models from `/v1beta/models`.
  */
 export function pickBestAvailableModel(modelNames: string[], task: AiTaskKind): string {
   const clean = modelNames.map((n) => n.replace(/^models\//, ''));
@@ -146,7 +157,7 @@ export function pickBestAvailableModel(modelNames: string[], task: AiTaskKind): 
     const match = geminiOnly.find((n) => pattern.test(n));
     if (match) return match;
   }
-  return geminiOnly[0] ?? clean[0] ?? MODEL_BY_TASK[task];
+  return geminiOnly[0] ?? clean[0] ?? MODEL_CHAIN_BY_TASK[task][0];
 }
 
 export async function listAvailableModels(apiKey: string): Promise<string[]> {
@@ -178,17 +189,14 @@ export async function verifyApiKey(apiKey: string): Promise<string> {
   return pickBestAvailableModel(models, 'agent');
 }
 
-async function callGenerateContentFallback(params: {
+async function callGenerateContentForModel(params: {
   apiKey: string;
-  task: AiTaskKind;
+  model: string;
   systemInstruction: string;
   parts: Array<Record<string, unknown>>;
   tools?: ToolDeclaration[];
   maxOutputTokens?: number;
-}): Promise<AiTurnResult> {
-  const available = await listAvailableModels(params.apiKey);
-  const model = pickBestAvailableModel(available, params.task);
-
+}): Promise<{ ok: true; result: AiTurnResult } | { ok: false; status: number; message: string }> {
   const body: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: params.systemInstruction }] },
     contents: [{ role: 'user', parts: params.parts }],
@@ -208,7 +216,7 @@ async function callGenerateContentFallback(params: {
   }
 
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.model)}:generateContent`,
     {
       method: 'POST',
       headers: {
@@ -220,10 +228,48 @@ async function callGenerateContentFallback(params: {
   );
 
   const json = (await res.json()) as GenerateContentResponse;
-  if (!res.ok) {
-    throw new Error(json.error?.message || `Gemini generateContent HTTP ${res.status}`);
+  if (res.ok) {
+    return { ok: true, result: parseGenerateContentResponse(json, params.model) };
   }
-  return parseGenerateContentResponse(json, model);
+  return { ok: false, status: res.status, message: json.error?.message || `HTTP ${res.status}` };
+}
+
+async function callInteractionsModel(params: {
+  apiKey: string;
+  model: string;
+  systemInstruction?: string;
+  input: unknown;
+  tools?: ToolDeclaration[];
+  maxOutputTokens?: number;
+  transcriptionConfig?: Record<string, unknown>;
+}): Promise<{ ok: true; result: AiTurnResult } | { ok: false; status: number; message: string }> {
+  const body: Record<string, unknown> = {
+    model: params.model,
+    store: false,
+    input: params.input,
+  };
+  if (params.systemInstruction) body.system_instruction = params.systemInstruction;
+  if (params.tools && params.tools.length > 0) body.tools = params.tools;
+  if (params.transcriptionConfig) {
+    body.generation_config = { transcription_config: params.transcriptionConfig };
+  } else {
+    body.generation_config = { max_output_tokens: params.maxOutputTokens ?? 1024 };
+  }
+
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': params.apiKey,
+    },
+    body: JSON.stringify(body),
+  });
+
+  const json = (await res.json()) as InteractionApiResponse;
+  if (res.ok) {
+    return { ok: true, result: parseInteractionResponse(json, params.model) };
+  }
+  return { ok: false, status: res.status, message: json.error?.message || `HTTP ${res.status}` };
 }
 
 export async function runGeminiTurn(params: {
@@ -238,47 +284,48 @@ export async function runGeminiTurn(params: {
     throw new Error('Missing Gemini API key. Open Key in the AI panel to add one.');
   }
 
-  const model = selectModelForTask(params.task);
-  const body: Record<string, unknown> = {
-    model,
-    store: false,
-    system_instruction: params.systemInstruction,
-    input: params.input,
-    generation_config: {
-      max_output_tokens: params.maxOutputTokens ?? 1024,
-    },
-  };
-  if (params.tools && params.tools.length > 0) {
-    body.tools = params.tools;
-  }
+  const chain = getModelChainForTask(params.task);
+  let lastError = 'Gemini request failed';
 
-  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': params.apiKey,
-    },
-    body: JSON.stringify(body),
-  });
-
-  const json = (await response.json()) as InteractionApiResponse;
-  if (response.ok) {
-    return parseInteractionResponse(json, model);
-  }
-
-  // Fallback for API keys/regions where Interactions or Gemini-4 IDs aren't enabled yet
-  if (response.status === 404 || response.status === 400) {
-    return callGenerateContentFallback({
+  // 1. Try each model in the orchestrated chain on Interactions API
+  for (const model of chain) {
+    const res = await callInteractionsModel({
       apiKey: params.apiKey,
-      task: params.task,
+      model,
+      systemInstruction: params.systemInstruction,
+      input: params.input,
+      tools: params.tools,
+      maxOutputTokens: params.maxOutputTokens,
+    });
+    if (res.ok) return res.result;
+    lastError = `${model}: ${res.message}`;
+    if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
+      throw new Error(res.message);
+    }
+  }
+
+  // 2. Fallback: try discovered models via generateContent
+  const available = await listAvailableModels(params.apiKey);
+  const preferred = pickBestAvailableModel(available, params.task);
+  const gcCandidates = Array.from(new Set([preferred, ...chain, ...available.filter((m) => m.startsWith('gemini-')).slice(0, 4)]));
+
+  for (const model of gcCandidates) {
+    const res = await callGenerateContentForModel({
+      apiKey: params.apiKey,
+      model,
       systemInstruction: params.systemInstruction,
       parts: [{ text: params.input }],
       tools: params.tools,
       maxOutputTokens: params.maxOutputTokens,
     });
+    if (res.ok) return res.result;
+    lastError = `${model}: ${res.message}`;
+    if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
+      throw new Error(res.message);
+    }
   }
 
-  throw new Error(json.error?.message || `Gemini API HTTP ${response.status}`);
+  throw new Error(lastError);
 }
 
 export async function transcribeAudioWav(params: {
@@ -290,43 +337,47 @@ export async function transcribeAudioWav(params: {
     throw new Error('Missing Gemini API key. Open Key in the AI panel to add one.');
   }
 
-  const model = selectModelForTask('transcribe');
   const transcriptionConfig: Record<string, unknown> = { mode: 'smart' };
-  if (params.languageHint) {
-    transcriptionConfig.language_codes = [params.languageHint];
-  }
+  if (params.languageHint) transcriptionConfig.language_codes = [params.languageHint];
 
-  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': params.apiKey,
-    },
-    body: JSON.stringify({
-      model,
-      store: false,
-      input: [{ type: 'audio', data: params.wavBase64, mime_type: 'audio/wav' }],
-      generation_config: { transcription_config: transcriptionConfig },
-    }),
-  });
+  const chain = getModelChainForTask('transcribe');
+  let lastError = 'Transcription failed';
 
-  const json = (await response.json()) as InteractionApiResponse;
-  if (response.ok) {
-    const parsed = parseInteractionResponse(json, model);
-    return { model, text: parsed.text, tokens: parsed.tokens };
-  }
-
-  if (response.status === 404 || response.status === 400) {
-    const fallback = await callGenerateContentFallback({
+  for (const model of chain) {
+    const useTranscribeConfig = model.includes('transcribe');
+    const res = await callInteractionsModel({
       apiKey: params.apiKey,
-      task: 'transcribe',
-      systemInstruction:
-        'Transcribe the spoken words accurately in plain text with punctuation. If there is no speech, return an empty string.',
-      parts: [{ inlineData: { mimeType: 'audio/wav', data: params.wavBase64 } }],
+      model,
+      systemInstruction: useTranscribeConfig
+        ? undefined
+        : 'Transcribe the spoken words accurately in plain text with punctuation. If silent, return empty string.',
+      input: useTranscribeConfig
+        ? [{ type: 'audio', data: params.wavBase64, mime_type: 'audio/wav' }]
+        : [
+            { type: 'text', text: 'Transcribe this audio clip verbatim.' },
+            { type: 'audio', data: params.wavBase64, mime_type: 'audio/wav' },
+          ],
+      transcriptionConfig: useTranscribeConfig ? transcriptionConfig : undefined,
       maxOutputTokens: 300,
     });
-    return { model: fallback.model, text: fallback.text, tokens: fallback.tokens };
+    if (res.ok) return { model: res.result.model, text: res.result.text, tokens: res.result.tokens };
+    lastError = `${model}: ${res.message}`;
+    if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
+      throw new Error(res.message);
+    }
   }
 
-  throw new Error(json.error?.message || `Gemini Transcribe HTTP ${response.status}`);
+  const available = await listAvailableModels(params.apiKey);
+  const fallbackModel = pickBestAvailableModel(available, 'transcribe');
+  const gc = await callGenerateContentForModel({
+    apiKey: params.apiKey,
+    model: fallbackModel,
+    systemInstruction:
+      'Transcribe the spoken words accurately in plain text with punctuation. If silent, return empty string.',
+    parts: [{ inlineData: { mimeType: 'audio/wav', data: params.wavBase64 } }],
+    maxOutputTokens: 300,
+  });
+  if (gc.ok) return { model: gc.result.model, text: gc.result.text, tokens: gc.result.tokens };
+
+  throw new Error(lastError || gc.message);
 }
