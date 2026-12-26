@@ -640,20 +640,10 @@ export class TabManager {
 
   private loadHomeForTab(tab: ManagedTab): void {
     if (!tab.view) return;
-    let recent = '';
-    if (tab.mode === 'normal') {
-      const extra = this.getExtraState();
-      const items = extra.history.slice(0, 6).map((h) => ({
-        url: h.url,
-        title: h.title.slice(0, 48),
-      }));
-      if (items.length > 0) recent = JSON.stringify(items);
-    }
     void tab.view.webContents.loadFile(this.homeHtmlPath, {
       query: {
         engine: this.searchEngine,
         mode: tab.mode,
-        ...(recent ? { recent } : {}),
       },
     });
   }

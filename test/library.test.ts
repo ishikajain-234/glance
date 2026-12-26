@@ -71,18 +71,22 @@ test('buildLocalSuggestions ranks tabs, bookmarks, and history without duplicate
   assert.equal(suggestions[1].kind, 'bookmark');
   assert.equal(suggestions[2].kind, 'history');
 
-  const emptyQuerySuggestions = buildLocalSuggestions(
-    '',
+  // Empty query returns no intrusive popup; search-result URLs are filtered out while searching
+  assert.equal(
+    buildLocalSuggestions('', [], [], [{ url: 'https://example.com', title: 'Ex', visitedAt: 1 }]).length,
+    0
+  );
+  const filteredSearchNoise = buildLocalSuggestions(
+    'sony',
     [],
-    [{ url: 'https://github.com', title: 'GitHub', addedAt: 1 }],
+    [],
     [
-      { url: 'https://github.com', title: 'GitHub', visitedAt: 2 },
-      { url: 'https://example.com', title: 'Example', visitedAt: 3 },
+      { url: 'https://search.brave.com/search?q=sonyliv', title: 'sonyliv - Brave Search', visitedAt: 1 },
+      { url: 'https://www.sonyliv.com/', title: 'SonyLIV', visitedAt: 2 },
     ]
   );
-  assert.equal(emptyQuerySuggestions.length, 2);
-  assert.equal(emptyQuerySuggestions[0].kind, 'bookmark');
-  assert.equal(emptyQuerySuggestions[1].kind, 'history');
+  assert.equal(filteredSearchNoise.length, 1);
+  assert.equal(filteredSearchNoise[0].value, 'https://www.sonyliv.com/');
 });
 
 test('parseCliArgs handles flags and positional values cleanly', () => {

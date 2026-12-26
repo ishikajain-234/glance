@@ -739,13 +739,6 @@ urlInput.addEventListener('mouseup', (event) => {
   }
 });
 
-urlInput.addEventListener('focus', () => {
-  const active = latestState?.tabs.find((t) => t.id === latestState?.activeTabId);
-  // If focused with current page URL unchanged, surface recent bookmarks & history immediately
-  const initialQuery = active?.url && urlInput.value === active.url ? '' : urlInput.value;
-  sendSuggestUpdate(initialQuery);
-});
-
 urlInput.addEventListener('input', () => {
   sendSuggestUpdate();
 });

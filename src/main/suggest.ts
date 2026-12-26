@@ -9,8 +9,25 @@ export interface OmnibarSuggestion {
   tabId?: string;
 }
 
+export function isSearchResultUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (host.includes('google.') && parsed.pathname === '/search') ||
+      (host === 'search.brave.com' && parsed.pathname.startsWith('/search')) ||
+      (host === 'duckduckgo.com' && parsed.searchParams.has('q'))
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Pure helper: ranks local matching open tabs, bookmarks, and history entries for the omnibar.
+ * Pure helper: ranks matching open tabs, bookmarks, and visited websites (excluding noisy search-result URLs).
  */
 export function buildLocalSuggestions(
   query: string,
@@ -19,35 +36,10 @@ export function buildLocalSuggestions(
   history: HistoryEntry[]
 ): OmnibarSuggestion[] {
   const q = query.trim().toLowerCase();
+  if (!q) return [];
+
   const results: OmnibarSuggestion[] = [];
   const seenUrls = new Set<string>();
-
-  if (!q) {
-    // When omnibar is focused before typing, surface bookmarks and recent history immediately
-    for (const bm of bookmarks) {
-      if (seenUrls.has(bm.url)) continue;
-      seenUrls.add(bm.url);
-      results.push({
-        kind: 'bookmark',
-        title: bm.title,
-        subtitle: `Bookmark · ${bm.url}`,
-        value: bm.url,
-      });
-      if (results.length >= 3) break;
-    }
-    for (const h of history) {
-      if (seenUrls.has(h.url)) continue;
-      seenUrls.add(h.url);
-      results.push({
-        kind: 'history',
-        title: h.title,
-        subtitle: h.url,
-        value: h.url,
-      });
-      if (results.length >= 6) break;
-    }
-    return results;
-  }
 
   for (const tab of tabs) {
     if (!tab.url) continue;
@@ -61,7 +53,7 @@ export function buildLocalSuggestions(
         tabId: tab.id,
       });
     }
-    if (results.length >= 3) break;
+    if (results.length >= 2) break;
   }
 
   for (const bm of bookmarks) {
@@ -75,11 +67,11 @@ export function buildLocalSuggestions(
         value: bm.url,
       });
     }
-    if (results.length >= 5) break;
+    if (results.length >= 3) break;
   }
 
   for (const h of history) {
-    if (seenUrls.has(h.url)) continue;
+    if (seenUrls.has(h.url) || isSearchResultUrl(h.url)) continue;
     if (h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q)) {
       seenUrls.add(h.url);
       results.push({
@@ -89,7 +81,7 @@ export function buildLocalSuggestions(
         value: h.url,
       });
     }
-    if (results.length >= 6) break;
+    if (results.length >= 4) break;
   }
 
   return results;

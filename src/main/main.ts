@@ -352,39 +352,47 @@ function registerIpc(): void {
       : { x: 180, y: 84, width: 600 }) as { x: number; y: number; width: number };
 
     const seq = ++suggestSeq;
-    if (!tabManager || !library) {
+    const trimmed = query.trim();
+    if (!trimmed || !tabManager || !library) {
       hideSuggestOverlay();
       return;
     }
 
     const st = tabManager.getState();
     const lib = library.getData();
-    const local = buildLocalSuggestions(query, st.tabs, lib.bookmarks, lib.history);
+    const local = buildLocalSuggestions(trimmed, st.tabs, lib.bookmarks, lib.history);
     const activeTab = st.tabs.find((t) => t.id === st.activeTabId);
 
+    const looksLikeUrl = /^https?:\/\//i.test(trimmed) || (!/\s/.test(trimmed) && /\./.test(trimmed));
     currentSuggestions = local;
     selectedSuggestIndex = -1;
-    showSuggestOverlay(rect);
+    if (local.length > 0) showSuggestOverlay(rect);
 
-    // Privacy: in Private tabs or empty input, do NOT leak keystrokes to remote autocomplete APIs
-    if (!query.trim() || activeTab?.mode === 'private') return;
+    // Privacy: in Private tabs, do NOT leak keystrokes to remote autocomplete APIs
+    if (activeTab?.mode === 'private') return;
 
-    const remoteQueries = await fetchSearchCompletions(query, st.searchEngine);
+    const remoteQueries = await fetchSearchCompletions(trimmed, st.searchEngine);
     if (seq !== suggestSeq) return; // Stale keystroke
 
-    const merged = [...local];
-    for (const qText of remoteQueries) {
-      if (merged.length >= 7) break;
-      if (!merged.some((m) => m.title.toLowerCase() === qText.toLowerCase())) {
-        merged.push({
-          kind: 'search',
-          title: qText,
-          subtitle: `Search with ${st.searchEngine}`,
-          value: qText,
-        });
-      }
-    }
-    currentSuggestions = merged;
+    const engineLabel =
+      st.searchEngine === 'google'
+        ? 'Google'
+        : st.searchEngine === 'duckduckgo'
+          ? 'DuckDuckGo'
+          : 'Brave Search';
+
+    const searchItems: OmnibarSuggestion[] = remoteQueries.map((qText) => ({
+      kind: 'search',
+      title: qText,
+      subtitle: `Search ${engineLabel}`,
+      value: qText,
+    }));
+
+    const combined: OmnibarSuggestion[] = looksLikeUrl
+      ? [...local, ...searchItems]
+      : [...searchItems, ...local];
+
+    currentSuggestions = combined.slice(0, 7);
     showSuggestOverlay(rect);
   });
 
