@@ -1,5 +1,6 @@
 type TabMode = 'normal' | 'private' | 'agent';
 type SearchEngine = 'brave' | 'duckduckgo' | 'google';
+type AiProviderMode = 'local' | 'auto' | 'gemini';
 
 interface TabInfo {
   id: string;
@@ -102,6 +103,7 @@ interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
   searchEngine: SearchEngine;
+  aiProvider: AiProviderMode;
   shieldEnabled: boolean;
   activeSiteAllowed: boolean;
   totalBlocked: number;
@@ -141,10 +143,12 @@ interface GlanceBridge {
   setPanelOpen(open: boolean): Promise<void>;
   setFindOpen(open: boolean): Promise<void>;
   saveApiKey(apiKey: string, persist: boolean): Promise<{ ok: boolean; model: string | null }>;
+  setAiProvider(mode: AiProviderMode): Promise<void>;
   previewPage(): Promise<ConsentPreview>;
   askPage(
     question: string | null,
-    history?: Array<{ role: 'user' | 'assistant'; text: string }>
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>,
+    includePage?: boolean
   ): Promise<ResearchAnswer>;
   researchTabs(tabIds: string[], question: string): Promise<ResearchAnswer>;
   updateSuggest(query: string, rect: { x: number; y: number; width: number }): Promise<void>;
@@ -163,6 +167,7 @@ interface GlanceBridge {
   onFocusAddressBar(listener: () => void): () => void;
   onTogglePanel(listener: () => void): () => void;
   onOpenFind(listener: () => void): () => void;
+  onOpenHistory(listener: () => void): () => void;
 }
 
 declare global {
@@ -180,10 +185,12 @@ const backBtn = $<HTMLButtonElement>('back-btn');
 const fwdBtn = $<HTMLButtonElement>('fwd-btn');
 const reloadBtn = $<HTMLButtonElement>('reload-btn');
 const urlForm = $<HTMLFormElement>('url-form');
+const enginePill = $<HTMLButtonElement>('engine-pill');
 const urlInput = $<HTMLInputElement>('url-input');
 const shieldBtn = $<HTMLButtonElement>('shield-btn');
 const shieldCount = $<HTMLSpanElement>('shield-count');
 const bookmarkBtn = $<HTMLButtonElement>('bookmark-btn');
+const historyBtn = $<HTMLButtonElement>('history-btn');
 const libraryBtn = $<HTMLButtonElement>('library-btn');
 const dlDot = $<HTMLSpanElement>('dl-dot');
 const aiToggleBtn = $<HTMLButtonElement>('ai-toggle-btn');
@@ -243,9 +250,11 @@ const clearHistoryBtn = $<HTMLButtonElement>('clear-history-btn');
 const downloadsHeader = $<HTMLDivElement>('downloads-header');
 const downloadsList = $<HTMLDivElement>('downloads-list');
 
+const aiProviderSelect = $<HTMLSelectElement>('ai-provider-select');
 const keyForm = $<HTMLFormElement>('key-form');
 const keyInput = $<HTMLInputElement>('key-input');
 const keyPersist = $<HTMLInputElement>('key-persist');
+const clearKeyBtn = $<HTMLButtonElement>('clear-key-btn');
 const keyStatus = $<HTMLDivElement>('key-status');
 const engineSelect = $<HTMLSelectElement>('engine-select');
 const globalShieldBtn = $<HTMLButtonElement>('global-shield-btn');
@@ -536,6 +545,7 @@ function render(state: BrowserState): void {
       : state.searchEngine === 'duckduckgo'
         ? 'DuckDuckGo'
         : 'Brave Search';
+  enginePill.textContent = state.searchEngine === 'duckduckgo' ? 'DDG' : engineName.split(' ')[0];
   urlInput.placeholder = `Search with ${engineName} or enter website…`;
 
   const isShieldActive = state.shieldEnabled && !state.activeSiteAllowed;
@@ -571,7 +581,7 @@ function render(state: BrowserState): void {
     multiTabPicker.appendChild(label);
   }
 
-  const aiReady = state.hasApiKey || Boolean(state.localAiModel);
+  const aiReady = Boolean(state.localAiModel) || (state.aiProvider !== 'local' && state.hasApiKey);
   aiBtnLabel.textContent = aiReady ? 'Ask AI' : 'Setup AI';
   missingKeyBanner.classList.toggle('hidden', aiReady || activePane === 'settings' || activePane === 'library');
 
@@ -643,6 +653,7 @@ function render(state: BrowserState): void {
   renderLibrary(state);
 
   // Settings pane
+  aiProviderSelect.value = state.aiProvider;
   engineSelect.value = state.searchEngine;
   sleepSelect.value = String(state.resources.sleepMinutes);
   globalShieldBtn.textContent = state.shieldEnabled ? 'Global Shield: On' : 'Global Shield: Off';
@@ -657,8 +668,14 @@ function render(state: BrowserState): void {
     ? `Listening on 127.0.0.1:${state.mcpPort} (token in ~/.glance/bridge.json)`
     : 'Bridge inactive';
 
-  if (state.hasApiKey) {
-    keyStatus.textContent = 'Gemini API key active (stored via macOS Keychain).';
+  if (state.aiProvider === 'local') {
+    keyStatus.textContent = state.localAiModel
+      ? `Local Ollama active (${state.localAiModel}) — zero API key required.`
+      : 'Local mode selected — start Ollama to chat offline.';
+  } else if (state.hasApiKey) {
+    keyStatus.textContent = state.localAiModel
+      ? `Gemini key active (fallback: Ollama ${state.localAiModel}).`
+      : 'Gemini API key active (stored via macOS Keychain).';
   } else if (state.localAiModel) {
     keyStatus.textContent = `Local AI active via Ollama (${state.localAiModel}) — no API key needed.`;
   } else {
@@ -676,9 +693,19 @@ fwdBtn.addEventListener('click', () => void window.glance.forward());
 reloadBtn.addEventListener('click', () => void window.glance.reload());
 shieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 bookmarkBtn.addEventListener('click', () => void window.glance.toggleBookmark());
+historyBtn.addEventListener('click', () => {
+  if (panelOpen && activePane === 'library') togglePanel();
+  else openPane('library');
+});
 libraryBtn.addEventListener('click', () => {
   if (panelOpen && activePane === 'library') togglePanel();
   else openPane('library');
+});
+enginePill.addEventListener('click', () => {
+  const order: SearchEngine[] = ['google', 'brave', 'duckduckgo'];
+  const cur = latestState?.searchEngine ?? 'google';
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  void window.glance.setSearchEngine(next);
 });
 aiToggleBtn.addEventListener('click', togglePanel);
 
@@ -873,6 +900,16 @@ libraryFilter.addEventListener('input', () => {
 });
 clearHistoryBtn.addEventListener('click', () => void window.glance.clearHistory());
 
+aiProviderSelect.addEventListener('change', () => {
+  const v = aiProviderSelect.value;
+  void window.glance.setAiProvider(v === 'gemini' || v === 'auto' ? v : 'local');
+});
+
+clearKeyBtn.addEventListener('click', async () => {
+  await window.glance.saveApiKey('', true);
+  keyInput.value = '';
+});
+
 keyForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   keyStatus.textContent = 'Verifying Gemini API key…';
@@ -916,6 +953,7 @@ window.glance.onOpenFind(() => {
   findInput.focus();
   findInput.select();
 });
+window.glance.onOpenHistory(() => openPane('library'));
 window.glance.onStateChange(render);
 void window.glance.getState().then(render);
 

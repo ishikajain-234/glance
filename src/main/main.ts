@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
-import { TabMode } from '../shared/types';
+import { AiProviderMode, TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
 import { detectOllamaModel, verifyApiKey } from './ai';
@@ -288,6 +288,16 @@ function registerIpc(): void {
     return { ok: true, model };
   });
 
+  ipcMain.handle('settings:set-ai-provider', (event, mode: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (mode !== 'local' && mode !== 'auto' && mode !== 'gemini') {
+      throw new Error('Expected valid aiProvider mode');
+    }
+    settings?.update({ aiProvider: mode });
+    void refreshLocalAiModel();
+    pushState();
+  });
+
   ipcMain.handle('ai:preview', async (event) => {
     assertTrustedIpc(event, shellUrl);
     const active = tabManager?.getActiveWebContents();
@@ -301,12 +311,14 @@ function registerIpc(): void {
     if (!active) throw new Error('No active tab');
 
     let q: string | null = null;
+    let includePage: boolean | undefined;
     let history: ChatTurn[] = [];
     if (typeof payload === 'string') {
       q = payload.trim() || null;
     } else if (typeof payload === 'object' && payload !== null) {
       const obj = payload as Record<string, unknown>;
       q = typeof obj.question === 'string' && obj.question.trim() ? obj.question.trim() : null;
+      if (typeof obj.includePage === 'boolean') includePage = obj.includePage;
       if (Array.isArray(obj.history)) {
         history = obj.history
           .filter(
@@ -324,7 +336,9 @@ function registerIpc(): void {
       wc: active.wc,
       tabId: active.tabId,
       apiKey: settings?.getApiKey() ?? '',
+      provider: settings?.getAll().aiProvider ?? 'local',
       question: q,
+      includePage,
       history,
     });
   });
@@ -431,6 +445,7 @@ function registerIpc(): void {
     return researchAcrossTabs({
       tabs,
       apiKey: settings?.getApiKey() ?? '',
+      provider: settings?.getAll().aiProvider ?? 'local',
       question,
     });
   });
@@ -533,6 +548,11 @@ function installMenu(): void {
           accelerator: 'CmdOrCtrl+J',
           click: () => shellView?.webContents.send('ui:toggle-panel'),
         },
+        {
+          label: 'History & Bookmarks',
+          accelerator: 'CmdOrCtrl+Y',
+          click: () => shellView?.webContents.send('ui:open-history'),
+        },
         { type: 'separator' },
         { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => tabManager?.zoom(0.5) },
         { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => tabManager?.zoom(-0.5) },
@@ -610,7 +630,8 @@ async function createBrowserWindow(): Promise<void> {
     getContentRect,
     pushState,
     (closedId) => resources?.clearSavedForTab(closedId),
-    (url, title) => library?.recordVisit(url, title)
+    (url, title) => library?.recordVisit(url, title),
+    focusOmnibar
   );
 
   resources = new ResourceMonitor(
@@ -628,7 +649,9 @@ async function createBrowserWindow(): Promise<void> {
       return { tabId, wc };
     },
     (id) => tabManager?.getWebContents(id) ?? null,
-    pushState
+    pushState,
+    () => settings?.getAll().aiProvider ?? 'local',
+    () => settings?.getAll().searchEngine ?? 'google'
   );
 
   mcpBridge = new McpBridgeServer({
@@ -662,6 +685,7 @@ async function createBrowserWindow(): Promise<void> {
     return {
       hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
       localAiModel: cachedLocalAiModel,
+      aiProvider: settings?.getAll().aiProvider ?? 'local',
       agents: agent!.getDashboardState(),
       bookmarks: lib.bookmarks,
       history: lib.history,

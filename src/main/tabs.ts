@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, clipboard, Menu, session, WebContents, WebContentsView } from 'electron';
 import {
   AgentRunState,
+  AiProviderMode,
   BookmarkEntry,
   BrowserState,
   CliBridgeStatus,
@@ -75,6 +76,7 @@ export class TabManager {
   private getExtraState: () => {
     hasApiKey: boolean;
     localAiModel: string | null;
+    aiProvider: AiProviderMode;
     agents: { runs: AgentRunState[]; selectedRunId: string | null };
     bookmarks: BookmarkEntry[];
     history: HistoryEntry[];
@@ -83,6 +85,7 @@ export class TabManager {
   } = () => ({
     hasApiKey: false,
     localAiModel: null,
+    aiProvider: 'local',
     agents: { runs: [], selectedRunId: null },
     bookmarks: [],
     history: [],
@@ -99,7 +102,8 @@ export class TabManager {
     private readonly getContentRect: () => Electron.Rectangle,
     private readonly onChanged: () => void,
     private readonly onTabClosed: (id: string) => void,
-    private readonly onVisit?: (url: string, title: string) => void
+    private readonly onVisit?: (url: string, title: string) => void,
+    private readonly onFocusOmnibar?: () => void
   ) {
     this.homeFileUrl = pathToFileURL(homeHtmlPath).href;
     this.searchEngine = initialEngine;
@@ -113,6 +117,7 @@ export class TabManager {
     fn: () => {
       hasApiKey: boolean;
       localAiModel: string | null;
+      aiProvider: AiProviderMode;
       agents: { runs: AgentRunState[]; selectedRunId: string | null };
       bookmarks: BookmarkEntry[];
       history: HistoryEntry[];
@@ -308,9 +313,7 @@ export class TabManager {
     }
     for (const tab of this.tabs.values()) {
       if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL().startsWith(this.homeFileUrl)) {
-        void tab.view.webContents.loadFile(this.homeHtmlPath, {
-          query: { engine: this.searchEngine, mode: tab.mode },
-        });
+        this.loadHomeForTab(tab);
       }
     }
     this.onChanged();
@@ -468,6 +471,7 @@ export class TabManager {
       tabs,
       activeTabId: this.activeTabId,
       searchEngine: this.searchEngine,
+      aiProvider: extra.aiProvider,
       shieldEnabled: this.shield.isEnabled(),
       activeSiteAllowed: this.shield.isSiteAllowed(activeUrl),
       totalBlocked: this.shield.getTotalBlocked(),
@@ -531,6 +535,10 @@ export class TabManager {
       this.onChanged();
     });
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (url.startsWith(this.homeFileUrl) && url.includes('#focus-')) {
+        this.onFocusOmnibar?.();
+        return;
+      }
       if (isMainFrame && tab.mode === 'normal' && isSafeWebUrl(url) && this.onVisit) {
         this.onVisit(url, wc.getTitle() || url);
       }
@@ -630,14 +638,32 @@ export class TabManager {
     Menu.buildFromTemplate(template).popup();
   }
 
+  private loadHomeForTab(tab: ManagedTab): void {
+    if (!tab.view) return;
+    let recent = '';
+    if (tab.mode === 'normal') {
+      const extra = this.getExtraState();
+      const items = extra.history.slice(0, 6).map((h) => ({
+        url: h.url,
+        title: h.title.slice(0, 48),
+      }));
+      if (items.length > 0) recent = JSON.stringify(items);
+    }
+    void tab.view.webContents.loadFile(this.homeHtmlPath, {
+      query: {
+        engine: this.searchEngine,
+        mode: tab.mode,
+        ...(recent ? { recent } : {}),
+      },
+    });
+  }
+
   private loadInitialContent(tab: ManagedTab): void {
     if (!tab.view) return;
     if (tab.savedUrl) {
       void tab.view.webContents.loadURL(tab.savedUrl);
     } else {
-      void tab.view.webContents.loadFile(this.homeHtmlPath, {
-        query: { engine: this.searchEngine, mode: tab.mode },
-      });
+      this.loadHomeForTab(tab);
     }
   }
 

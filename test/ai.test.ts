@@ -12,7 +12,7 @@ import {
   pickOllamaModel,
   selectModelForTask,
 } from '../src/main/ai';
-import { extractiveSummary } from '../src/main/research';
+import { extractiveSummary, questionNeedsPageContext } from '../src/main/research';
 import { diffSnapshots, extractReadableContent, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
 import { passesLuhn, redactPii } from '../src/main/redact';
 import { isRiskyAction } from '../src/main/risk';
@@ -173,8 +173,12 @@ test('resolveQuickNavigation handles direct site commands without an LLM turn', 
 test('Ollama zero-key helpers select chat models and parse tool calls', () => {
   const models = ['nomic-embed-text:latest', 'qwen2.5-coder:7b', 'llama3.2:latest', 'llama3.2:3b'];
   assert.equal(pickOllamaModel(models, 'ask'), 'llama3.2:3b');
-  assert.equal(pickOllamaModel(models, 'agent'), 'qwen2.5-coder:7b');
+  assert.equal(pickOllamaModel(models, 'agent'), 'llama3.2:3b');
   assert.equal(pickOllamaModel(['nomic-embed-text:latest'], 'ask'), null);
+
+  assert.equal(questionNeedsPageContext('what is recursion in javascript'), false);
+  assert.equal(questionNeedsPageContext('summarize this page'), true);
+  assert.equal(questionNeedsPageContext(null), true);
 
   const parsed = parseOllamaChatResponse(
     {

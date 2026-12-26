@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, safeStorage } from 'electron';
+import type { AiProviderMode } from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
 export interface GlanceSettings {
   searchEngine: SearchEngine;
+  aiProvider: AiProviderMode;
   shieldEnabled: boolean;
   sleepMinutes: number;
   allowedSites: string[];
@@ -12,7 +14,8 @@ export interface GlanceSettings {
 }
 
 const DEFAULT_SETTINGS: GlanceSettings = {
-  searchEngine: 'brave',
+  searchEngine: 'google',
+  aiProvider: 'local',
   shieldEnabled: true,
   sleepMinutes: 10,
   allowedSites: [],
@@ -31,6 +34,7 @@ export class SettingsStore {
   getAll(): Omit<GlanceSettings, 'encryptedApiKey'> & { hasApiKey: boolean } {
     return {
       searchEngine: this.data.searchEngine,
+      aiProvider: this.data.aiProvider,
       shieldEnabled: this.data.shieldEnabled,
       sleepMinutes: this.data.sleepMinutes,
       allowedSites: [...this.data.allowedSites],
@@ -39,7 +43,9 @@ export class SettingsStore {
   }
 
   update(
-    patch: Partial<Pick<GlanceSettings, 'searchEngine' | 'shieldEnabled' | 'sleepMinutes' | 'allowedSites'>>
+    patch: Partial<
+      Pick<GlanceSettings, 'searchEngine' | 'aiProvider' | 'shieldEnabled' | 'sleepMinutes' | 'allowedSites'>
+    >
   ): void {
     this.data = { ...this.data, ...patch };
     this.saveToDisk();
@@ -85,6 +91,10 @@ export class SettingsStore {
       const parsed = JSON.parse(raw) as Partial<GlanceSettings>;
       return {
         searchEngine: parsed.searchEngine ?? DEFAULT_SETTINGS.searchEngine,
+        aiProvider:
+          parsed.aiProvider === 'local' || parsed.aiProvider === 'auto' || parsed.aiProvider === 'gemini'
+            ? parsed.aiProvider
+            : DEFAULT_SETTINGS.aiProvider,
         shieldEnabled: parsed.shieldEnabled ?? DEFAULT_SETTINGS.shieldEnabled,
         sleepMinutes: typeof parsed.sleepMinutes === 'number' ? parsed.sleepMinutes : DEFAULT_SETTINGS.sleepMinutes,
         allowedSites: Array.isArray(parsed.allowedSites) ? parsed.allowedSites : [],

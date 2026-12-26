@@ -5,6 +5,7 @@
 import type { SearchEngine } from './url';
 
 export type TabMode = 'normal' | 'private' | 'agent';
+export type AiProviderMode = 'local' | 'auto' | 'gemini';
 
 export interface TabInfo {
   id: string;
@@ -122,6 +123,7 @@ export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
   searchEngine: SearchEngine;
+  aiProvider: AiProviderMode;
   shieldEnabled: boolean;
   activeSiteAllowed: boolean;
   totalBlocked: number;

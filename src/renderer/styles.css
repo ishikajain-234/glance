@@ -255,6 +255,24 @@ body {
   height: 13px;
 }
 
+.engine-pill {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cfd6e6;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.engine-pill:hover {
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
 #url-input {
   flex: 1;
   border: none;

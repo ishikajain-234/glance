@@ -6,6 +6,8 @@
  *    and `v1beta/models/:generateContent` fallback.
  */
 
+import type { AiProviderMode } from '../shared/types';
+
 export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research';
 
 const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
@@ -114,15 +116,15 @@ interface OllamaChatResponse {
 
 /**
  * Pure helper: selects the best locally installed Ollama chat model for the given task,
- * ignoring embedding-only models (`nomic-embed-text`, `mxbai-embed-large`, etc.).
+ * keeping fast `llama3.2` hot in RAM across chat & agent instead of slow 7B disk swaps.
  */
 export function pickOllamaModel(models: string[], task: AiTaskKind): string | null {
   const chatModels = models.filter((m) => m && !/embed/i.test(m));
   if (chatModels.length === 0) return null;
 
   const preferredOrder =
-    task === 'agent' || task === 'research'
-      ? ['qwen2.5-coder', 'qwen2.5', 'llama3.2:latest', 'llama3.2', 'llama3']
+    task === 'research'
+      ? ['llama3.2:latest', 'llama3.2:3b', 'qwen2.5-coder', 'llama3.2', 'llama3']
       : ['llama3.2:3b', 'llama3.2:latest', 'llama3.2', 'qwen2.5-coder', 'llama3'];
 
   for (const prefix of preferredOrder) {
@@ -241,6 +243,7 @@ async function callOllamaTurn(params: {
   const body: Record<string, unknown> = {
     model: params.model,
     stream: false,
+    keep_alive: '10m',
     messages: [
       ...(params.systemInstruction ? [{ role: 'system', content: params.systemInstruction }] : []),
       ...historyMessages,
@@ -463,6 +466,7 @@ async function callInteractionsModel(params: {
 
 export async function runGeminiTurn(params: {
   apiKey: string;
+  provider?: AiProviderMode;
   task: AiTaskKind;
   systemInstruction: string;
   input: string;
@@ -470,63 +474,80 @@ export async function runGeminiTurn(params: {
   tools?: ToolDeclaration[];
   maxOutputTokens?: number;
 }): Promise<AiTurnResult> {
-  if (!params.apiKey) {
+  const provider = params.provider ?? 'auto';
+  const tryLocal = async (): Promise<AiTurnResult | null> => {
     const localModel = await detectOllamaModel(params.task);
-    if (localModel) {
-      return callOllamaTurn({
-        model: localModel,
-        systemInstruction: params.systemInstruction,
-        input: params.input,
-        messages: params.messages,
-        tools: params.tools,
-        maxOutputTokens: params.maxOutputTokens,
-      });
+    if (!localModel) return null;
+    return callOllamaTurn({
+      model: localModel,
+      systemInstruction: params.systemInstruction,
+      input: params.input,
+      messages: params.messages,
+      tools: params.tools,
+      maxOutputTokens: params.maxOutputTokens,
+    });
+  };
+
+  if (provider === 'local' || !params.apiKey) {
+    const localRes = await tryLocal();
+    if (localRes) return localRes;
+    if (provider === 'local' || !params.apiKey) {
+      throw new Error(
+        'Local Ollama is not running and no Gemini API key is active. Start Ollama for free local AI, or switch AI Provider in Settings.'
+      );
     }
-    throw new Error(
-      'No Gemini key set and local Ollama is not running. Start Ollama for free zero-key AI, or add an optional Gemini key in Settings.'
-    );
   }
 
   const chain = getModelChainForTask(params.task);
   let lastError = 'Gemini request failed';
 
-  // 1. Try each model in the orchestrated chain on Interactions API
-  for (const model of chain) {
-    const res = await callInteractionsModel({
-      apiKey: params.apiKey,
-      model,
-      systemInstruction: params.systemInstruction,
-      input: params.input,
-      tools: params.tools,
-      maxOutputTokens: params.maxOutputTokens,
-    });
-    if (res.ok) return res.result;
-    lastError = `${model}: ${res.message}`;
-    if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
-      throw new Error(res.message);
+  try {
+    // 1. Try each model in the orchestrated chain on Interactions API
+    for (const model of chain) {
+      const res = await callInteractionsModel({
+        apiKey: params.apiKey,
+        model,
+        systemInstruction: params.systemInstruction,
+        input: params.input,
+        tools: params.tools,
+        maxOutputTokens: params.maxOutputTokens,
+      });
+      if (res.ok) return res.result;
+      lastError = `${model}: ${res.message}`;
+      if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
+        throw new Error(res.message);
+      }
     }
-  }
 
-  // 2. Fallback: try discovered models via generateContent
-  const available = await listAvailableModels(params.apiKey);
-  const preferred = pickBestAvailableModel(available, params.task);
-  const gcCandidates = Array.from(new Set([preferred, ...chain, ...available.filter((m) => m.startsWith('gemini-')).slice(0, 4)]));
+    // 2. Fallback: try discovered models via generateContent
+    const available = await listAvailableModels(params.apiKey);
+    const preferred = pickBestAvailableModel(available, params.task);
+    const gcCandidates = Array.from(
+      new Set([preferred, ...chain, ...available.filter((m) => m.startsWith('gemini-')).slice(0, 4)])
+    );
 
-  for (const model of gcCandidates) {
-    const res = await callGenerateContentForModel({
-      apiKey: params.apiKey,
-      model,
-      systemInstruction: params.systemInstruction,
-      parts: [{ text: params.input }],
-      tools: params.tools,
-      maxOutputTokens: params.maxOutputTokens,
-    });
-    if (res.ok) return res.result;
-    lastError = `${model}: ${res.message}`;
-    if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
-      throw new Error(res.message);
+    for (const model of gcCandidates) {
+      const res = await callGenerateContentForModel({
+        apiKey: params.apiKey,
+        model,
+        systemInstruction: params.systemInstruction,
+        parts: [{ text: params.input }],
+        tools: params.tools,
+        maxOutputTokens: params.maxOutputTokens,
+      });
+      if (res.ok) return res.result;
+      lastError = `${model}: ${res.message}`;
+      if (!isTransientCapacityError(res.status, res.message) && res.status !== 404 && res.status !== 400) {
+        throw new Error(res.message);
+      }
     }
-  }
 
-  throw new Error(lastError);
+    throw new Error(lastError);
+  } catch (geminiErr) {
+    if (provider === 'auto') {
+      const localFallback = await tryLocal();
+      if (localFallback) return localFallback;
+    }
+    throw geminiErr;
+  }
 }

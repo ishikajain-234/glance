@@ -29,21 +29,22 @@
         <circle cx="24" cy="24" r="5" fill="url(#gh-grad)" />
       </svg>
       <h1>Glance</h1>
-      <p id="mode-note" class="subtitle">Private by default · AI when you ask</p>
+      <p id="mode-note" class="subtitle">Private by default · Local AI ready</p>
 
-      <form id="home-search-form" class="search-box">
-        <input
-          id="home-search-input"
-          type="text"
-          autocomplete="off"
-          placeholder="Search or enter website…"
-        />
-        <button type="submit">Go</button>
-      </form>
+      <button id="home-search-trigger" type="button" class="search-trigger">
+        <span id="trigger-label">Search with Google or enter website…</span>
+        <kbd>⌘L</kbd>
+      </button>
+
+      <div id="recent-wrap" class="recent-wrap hidden">
+        <div class="recent-heading">Recent History</div>
+        <div id="recent-list" class="recent-grid"></div>
+      </div>
 
       <div class="hints">
         <span><kbd>⌘T</kbd> New tab</span>
         <span><kbd>⌘⇧N</kbd> Private</span>
+        <span><kbd>⌘Y</kbd> History</span>
         <span><kbd>⌘F</kbd> Find</span>
         <span><kbd>⌘J</kbd> Ask AI</span>
       </div>

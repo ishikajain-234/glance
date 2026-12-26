@@ -95,8 +95,23 @@ export function buildLocalSuggestions(
   return results;
 }
 
+async function fetchCompletionUrl(url: string, timeoutMs = 900): Promise<string[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return [];
+    const data = (await res.json()) as [string, string[]];
+    return Array.isArray(data?.[1]) ? data[1].slice(0, 6) : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Fetches lightweight search completions for non-private tabs with a strict timeout.
+ * Fetches lightweight search completions for non-private tabs with fallback when Brave 429-blocks.
  */
 export async function fetchSearchCompletions(
   query: string,
@@ -107,30 +122,23 @@ export async function fetchSearchCompletions(
     return [];
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 900);
-  try {
-    if (engine === 'duckduckgo') {
-      const res = await fetch(
-        `https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`,
-        { signal: controller.signal }
-      );
-      if (!res.ok) return [];
-      const data = (await res.json()) as [string, string[]];
-      return Array.isArray(data?.[1]) ? data[1].slice(0, 5) : [];
-    }
-
-    const endpoint =
-      engine === 'google'
-        ? `https://suggestqueries.google.com/complete/search?client=firefox&q=${encodeURIComponent(q)}`
-        : `https://search.brave.com/api/suggest?q=${encodeURIComponent(q)}`;
-    const res = await fetch(endpoint, { signal: controller.signal });
-    if (!res.ok) return [];
-    const data = (await res.json()) as [string, string[]];
-    return Array.isArray(data?.[1]) ? data[1].slice(0, 5) : [];
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
+  const encoded = encodeURIComponent(q);
+  if (engine === 'google') {
+    return fetchCompletionUrl(
+      `https://suggestqueries.google.com/complete/search?client=firefox&q=${encoded}`
+    );
   }
+  if (engine === 'duckduckgo') {
+    return fetchCompletionUrl(`https://duckduckgo.com/ac/?q=${encoded}&type=list`);
+  }
+
+  // Brave Search's /api/suggest frequently returns HTTP 429 HTML challenges; fall back smoothly.
+  const brave = await fetchCompletionUrl(`https://search.brave.com/api/suggest?q=${encoded}`, 450);
+  if (brave.length > 0) return brave;
+  const ddg = await fetchCompletionUrl(`https://duckduckgo.com/ac/?q=${encoded}&type=list`, 700);
+  if (ddg.length > 0) return ddg;
+  return fetchCompletionUrl(
+    `https://suggestqueries.google.com/complete/search?client=firefox&q=${encoded}`,
+    700
+  );
 }

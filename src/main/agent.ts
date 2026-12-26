@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import type { AgentDashboardState, AgentRunState, AgentStatus } from '../shared/types';
+import type { AgentDashboardState, AgentRunState, AgentStatus, AiProviderMode } from '../shared/types';
 import { detectOllamaModel, runGeminiTurn, selectModelForTask, type ToolDeclaration } from './ai';
 import {
   clickRef,
@@ -220,7 +220,9 @@ export class AgentController {
     private readonly getApiKey: () => string,
     private readonly createAgentTab: (initialUrl?: string) => { tabId: string; wc: WebContents },
     private readonly getWebContents: (tabId: string) => WebContents | null,
-    private readonly onChanged: () => void
+    private readonly onChanged: () => void,
+    private readonly getProvider: () => AiProviderMode = () => 'auto',
+    private readonly getSearchEngine: () => SearchEngine = () => 'google'
   ) {}
 
   getDashboardState(): AgentDashboardState {
@@ -243,7 +245,7 @@ export class AgentController {
     const trimmed = goal.trim();
     if (!trimmed) throw new Error('Enter a goal for the agent.');
 
-    const quickNav = !startUrl ? resolveQuickNavigation(trimmed) : null;
+    const quickNav = !startUrl ? resolveQuickNavigation(trimmed, this.getSearchEngine()) : null;
     const initialUrl = startUrl ?? quickNav?.url;
     const { tabId } = this.createAgentTab(initialUrl);
 
@@ -344,6 +346,7 @@ export class AgentController {
   private async runLoop(run: InternalRun, initialUrl?: string, onlyOpen = false): Promise<void> {
     try {
       const apiKey = this.getApiKey();
+      const provider = this.getProvider();
       const tabId = run.state.tabId;
       const wc = this.getWebContents(tabId);
       if (!wc) throw new Error('Agent tab is no longer available.');
@@ -363,7 +366,7 @@ export class AgentController {
         }
       }
 
-      if (!apiKey) {
+      if (provider === 'local' || !apiKey) {
         const localModel = await detectOllamaModel('agent');
         if (!localModel) {
           throw new Error(
@@ -405,6 +408,7 @@ export class AgentController {
 
         const turn = await runGeminiTurn({
           apiKey,
+          provider,
           task: 'agent',
           systemInstruction: AGENT_SYSTEM_PROMPT,
           input: prompt,

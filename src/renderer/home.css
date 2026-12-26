@@ -16,9 +16,9 @@ body {
 }
 
 .home {
-  width: min(580px, 88vw);
+  width: min(620px, 90vw);
   text-align: center;
-  padding-bottom: 8vh;
+  padding-bottom: 6vh;
 }
 
 .glance-logo {
@@ -34,7 +34,7 @@ h1 {
 }
 
 .subtitle {
-  margin: 0 0 26px;
+  margin: 0 0 24px;
   color: #8b93a6;
   font-size: 13.5px;
 }
@@ -43,48 +43,88 @@ h1 {
   color: #ceb4ff;
 }
 
-.search-box {
-  display: flex;
-  gap: 8px;
-  padding: 5px;
+.search-trigger {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
   border-radius: 12px;
   background: #1b1f29;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #8b93a6;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: text;
+  transition: border-color 0.15s, background 0.15s;
 }
 
-.search-box:focus-within {
+.search-trigger:hover {
   border-color: #4c82f7;
+  background: #202532;
+  color: #cfd6e6;
 }
 
-.search-box input {
-  flex: 1;
-  height: 38px;
-  padding: 0 12px;
-  border: none;
-  background: transparent;
-  color: #f4f7fc;
-  font-size: 14.5px;
-  outline: none;
+.recent-wrap {
+  margin-top: 22px;
+  text-align: left;
 }
 
-.search-box button {
-  height: 38px;
-  padding: 0 18px;
-  border-radius: 8px;
-  border: none;
-  background: #4c82f7;
-  color: #ffffff;
-  font-size: 13px;
+.recent-wrap.hidden {
+  display: none;
+}
+
+.recent-heading {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #778094;
+  margin-bottom: 8px;
+}
+
+.recent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.recent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #1b1f29;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #eceff5;
+  text-decoration: none;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.recent-card:hover {
+  border-color: #4c82f7;
+  background: #222735;
+}
+
+.recent-title {
+  font-size: 12.5px;
   font-weight: 500;
-  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.search-box button:hover {
-  background: #5b8df8;
+.recent-host {
+  font-size: 11px;
+  color: #778094;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hints {
-  margin-top: 20px;
+  margin-top: 22px;
   display: flex;
   justify-content: center;
   flex-wrap: wrap;

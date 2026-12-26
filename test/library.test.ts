@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterLibraryItems, recordHistoryItem, toggleBookmarkItem } from '../src/main/library';
+import { cleanHistoryUrl, filterLibraryItems, recordHistoryItem, toggleBookmarkItem } from '../src/main/library';
 import { isAuthorizedBridgeRequest } from '../src/main/mcp-bridge';
 import { buildLocalSuggestions } from '../src/main/suggest';
 import { parseCliArgs } from '../src/cli/glance-cli';
@@ -25,6 +25,12 @@ test('recordHistoryItem deduplicates visits and filterLibraryItems matches query
   hist = recordHistoryItem(hist, 'https://wikipedia.org', 'Wikipedia', 3);
   assert.equal(hist.length, 2);
   assert.equal(hist[0].url, 'https://wikipedia.org');
+
+  // Tracking query params strip cleanly without creating duplicates
+  let searchHist = recordHistoryItem([], 'https://search.brave.com/search?q=ai&conversation=abc123', 'ai', 1);
+  searchHist = recordHistoryItem(searchHist, 'https://search.brave.com/search?q=ai', 'ai', 2);
+  assert.equal(searchHist.length, 1);
+  assert.equal(cleanHistoryUrl(searchHist[0].url), 'https://search.brave.com/search?q=ai');
 
   assert.equal(filterLibraryItems(hist, 'git').length, 1);
   assert.equal(filterLibraryItems(hist, '').length, 2);

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BrowserState, ConsentPreview, ResearchAnswer, TabMode } from '../shared/types';
+import type { AiProviderMode, BrowserState, ConsentPreview, ResearchAnswer, TabMode } from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
 contextBridge.exposeInMainWorld('glance', {
@@ -28,11 +28,14 @@ contextBridge.exposeInMainWorld('glance', {
   setFindOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-find', open),
   saveApiKey: (apiKey: string, persist: boolean): Promise<{ ok: boolean; model: string | null }> =>
     ipcRenderer.invoke('settings:set-api-key', { apiKey, persist }),
+  setAiProvider: (mode: AiProviderMode): Promise<void> =>
+    ipcRenderer.invoke('settings:set-ai-provider', mode),
   previewPage: (): Promise<ConsentPreview> => ipcRenderer.invoke('ai:preview'),
   askPage: (
     question: string | null,
-    history?: Array<{ role: 'user' | 'assistant'; text: string }>
-  ): Promise<ResearchAnswer> => ipcRenderer.invoke('ai:ask', { question, history }),
+    history?: Array<{ role: 'user' | 'assistant'; text: string }>,
+    includePage?: boolean
+  ): Promise<ResearchAnswer> => ipcRenderer.invoke('ai:ask', { question, history, includePage }),
   researchTabs: (tabIds: string[], question: string): Promise<ResearchAnswer> =>
     ipcRenderer.invoke('ai:research', { tabIds, question }),
   updateSuggest: (query: string, rect: { x: number; y: number; width: number }): Promise<void> =>
@@ -76,5 +79,10 @@ contextBridge.exposeInMainWorld('glance', {
     const handler = () => listener();
     ipcRenderer.on('ui:open-find', handler);
     return () => ipcRenderer.removeListener('ui:open-find', handler);
+  },
+  onOpenHistory: (listener: () => void): (() => void) => {
+    const handler = () => listener();
+    ipcRenderer.on('ui:open-history', handler);
+    return () => ipcRenderer.removeListener('ui:open-history', handler);
   },
 });

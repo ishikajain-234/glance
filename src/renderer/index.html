@@ -54,6 +54,7 @@
                 <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
               </svg>
             </span>
+            <button id="engine-pill" type="button" class="engine-pill" title="Click to switch search engine">Google</button>
             <input
               id="url-input"
               type="text"
@@ -75,6 +76,12 @@
           </form>
 
           <div class="nav-right">
+            <button id="history-btn" type="button" class="icon-btn" title="History (⌘Y)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="8" r="5.5" />
+                <path d="M8 5v3.2l2.2 1.3" />
+              </svg>
+            </button>
             <button id="library-btn" type="button" class="icon-btn" title="Bookmarks, History & Downloads">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M3 3.2h4.2a1.8 1.8 0 0 1 1.8 1.8v8.2a1.3 1.3 0 0 0-1.3-1.3H3V3.2Zm10 0H8.8A1.8 1.8 0 0 0 7 5v8.2a1.3 1.3 0 0 1 1.3-1.3H13V3.2Z" />
@@ -220,14 +227,22 @@
           <!-- Settings, Privacy & System Stats -->
           <section id="pane-settings" class="pane hidden">
             <div class="setting-group">
-              <label class="setting-label">AI Provider (Zero-key Ollama or Optional Gemini Key)</label>
+              <label class="setting-label">AI Provider</label>
+              <select id="ai-provider-select">
+                <option value="local">Local Ollama (Zero-Key, Private, Fast)</option>
+                <option value="auto">Auto (Gemini Key, Ollama Fallback)</option>
+                <option value="gemini">Gemini API Key Only</option>
+              </select>
               <form id="key-form" class="stack">
-                <input id="key-input" type="password" placeholder="Paste Gemini API key (AIza…)…" />
+                <input id="key-input" type="password" placeholder="Optional Gemini API key (AIza…)…" />
                 <label class="checkbox-row">
                   <input id="key-persist" type="checkbox" checked />
                   Save encrypted in macOS Keychain
                 </label>
-                <button type="submit" class="primary">Verify &amp; Save Key</button>
+                <div class="row-actions">
+                  <button type="submit" class="primary">Verify &amp; Save Key</button>
+                  <button id="clear-key-btn" type="button">Clear Key</button>
+                </div>
               </form>
               <div id="key-status" class="muted">No key configured.</div>
             </div>
@@ -235,9 +250,9 @@
             <div class="setting-group">
               <label class="setting-label">Default Search Engine</label>
               <select id="engine-select">
-                <option value="brave">Brave Search (Private, Fast)</option>
+                <option value="google">Google Search (Fast Suggestions)</option>
+                <option value="brave">Brave Search (Private)</option>
                 <option value="duckduckgo">DuckDuckGo (Private)</option>
-                <option value="google">Google Search</option>
               </select>
             </div>
 

@@ -38,7 +38,27 @@ export function toggleBookmarkItem(
 }
 
 /**
- * Pure helper: records a visited web URL in history (deduplicating consecutive same URL).
+ * Strips noisy search/tracking params (`conversation`, `ved`, `ei`) so repeated searches
+ * deduplicate cleanly in History.
+ */
+export function cleanHistoryUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    let changed = false;
+    for (const key of ['conversation', 'source', 'ved', 'ei', 'oq', 'gs_lcrp', 'sclient', 'sca_esv']) {
+      if (parsed.searchParams.has(key)) {
+        parsed.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    return changed ? parsed.toString() : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Pure helper: records a visited web URL in history (deduplicating same URL).
  */
 export function recordHistoryItem(
   history: HistoryItem[],
@@ -47,8 +67,9 @@ export function recordHistoryItem(
   now = Date.now()
 ): HistoryItem[] {
   if (!isSafeWebUrl(url)) return history;
-  const filtered = history.filter((h) => h.url !== url);
-  return [{ url, title: title || url, visitedAt: now }, ...filtered].slice(0, MAX_HISTORY);
+  const cleanUrl = cleanHistoryUrl(url);
+  const filtered = history.filter((h) => cleanHistoryUrl(h.url) !== cleanUrl);
+  return [{ url: cleanUrl, title: title || cleanUrl, visitedAt: now }, ...filtered].slice(0, MAX_HISTORY);
 }
 
 /**
