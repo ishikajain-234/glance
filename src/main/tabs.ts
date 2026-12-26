@@ -297,11 +297,12 @@ export class TabManager {
     for (const partition of this.preparedPartitions) {
       this.preconnectSearch(session.fromPartition(partition));
     }
-    const active = this.activeTab();
-    if (active?.view && active.view.webContents.getURL().startsWith(this.homeFileUrl)) {
-      void active.view.webContents.loadFile(this.homeHtmlPath, {
-        query: { engine: this.searchEngine, mode: active.mode },
-      });
+    for (const tab of this.tabs.values()) {
+      if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL().startsWith(this.homeFileUrl)) {
+        void tab.view.webContents.loadFile(this.homeHtmlPath, {
+          query: { engine: this.searchEngine, mode: tab.mode },
+        });
+      }
     }
     this.onChanged();
   }

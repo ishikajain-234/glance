@@ -7,6 +7,9 @@ const modeNote = document.getElementById('mode-note') as HTMLParagraphElement;
 const form = document.getElementById('home-search-form') as HTMLFormElement;
 const input = document.getElementById('home-search-input') as HTMLInputElement;
 
+const engineLabel = engine === 'google' ? 'Google' : engine === 'duckduckgo' ? 'DuckDuckGo' : 'Brave Search';
+input.placeholder = `Search with ${engineLabel} or enter website…`;
+
 if (isPrivate) {
   modeNote.textContent = 'Private Tab — cookies and history stay in RAM and vanish on close';
   modeNote.classList.add('private');

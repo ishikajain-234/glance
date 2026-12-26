@@ -489,6 +489,13 @@ function render(state: BrowserState): void {
   if (active && document.activeElement !== urlInput) {
     urlInput.value = active.url;
   }
+  const engineName =
+    state.searchEngine === 'google'
+      ? 'Google'
+      : state.searchEngine === 'duckduckgo'
+        ? 'DuckDuckGo'
+        : 'Brave Search';
+  urlInput.placeholder = `Search with ${engineName} or enter website…`;
 
   const isShieldActive = state.shieldEnabled && !state.activeSiteAllowed;
   shieldBtn.classList.toggle('off', !isShieldActive);
