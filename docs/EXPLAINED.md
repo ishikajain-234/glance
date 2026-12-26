@@ -106,9 +106,10 @@ This document grows after every milestone so you understand **every file and lin
 - **`diffSnapshots(prev, next)`**: On agent steps after step 1, if the URL hasn't changed, sends `+ added` / `- removed` elements instead of re-sending the entire page text — saving tokens per turn.
 - **`scanForInjection(snap)`**: Checks visible and hidden text for prompt-injection phrases like *"ignore previous instructions"* and raises a UI warning.
 
-### 3. Task-Based Model Orchestration (`src/main/ai.ts`)
-- Uses plain `fetch` against `https://generativelanguage.googleapis.com/v1/interactions` with `store: false` (so Google retains nothing).
-- **`selectModelForTask`**:
+### 3. Task-Based AI Orchestration: Zero-Key Local Ollama + Optional Gemini (`src/main/ai.ts`)
+- **Zero-key local default (Ollama at `http://127.0.0.1:11434`):** When no Gemini API key is configured, `detectOllamaModel()` queries `/api/tags` and `pickOllamaModel()` chooses an appropriate local chat model (`llama3.2:3b`/`llama3.2:latest` for fast Q&A/summarization; `qwen2.5-coder` or `llama3.2:latest` for agent tool-calling and research, skipping embedding-only models). `callOllamaTurn()` calls `/api/chat` with `tools` support and `parseOllamaChatResponse()` normalizes tool calls and text identically to Gemini.
+- **Offline extractive fallback (`extractiveSummary` in `src/main/research.ts`):** Even if Ollama is stopped and no Gemini key exists, **Summarize page** produces a quick local bullet summary without failing.
+- **Optional Gemini API:** When a key is saved, `runGeminiTurn()` uses `https://generativelanguage.googleapis.com/v1beta/interactions` (`store: false`) with automatic failover across healthy models (`429`/`503` + `:generateContent` fallback):
   - `ask` / `summarize` → `gemini-3.5-flash-lite` (fast, lowest cost)
   - `agent` → `gemini-4-hydrogen` (balanced tool-calling & reasoning)
   - `research` → `gemini-4-neon` (multi-tab synthesis)
@@ -125,7 +126,7 @@ This document grows after every milestone so you understand **every file and lin
 - Each web tab `WebContentsView` calls `view.setBorderRadius(10)` and sits inside an `8px` padded frame, expanding to full width when the right AI drawer (`380px`, `Cmd+J`) is closed.
 - Everyday essentials live directly on `TabManager`: `page-favicon-updated`, `closedUrls` stack (`Cmd+Shift+T`), `findInPage` (`Cmd+F`), `will-download` (`~/Downloads`), `context-menu` (`Inspect Element`, `Open Link in New Tab`), `zoom`, and `toggleDevTools`.
 - **Adjacent `+` tab action**: `.tab-list` uses `flex: 0 1 auto` so `+` and Private Tab stay right next to the last open tab instead of sitting on the far edge.
-- **Omnibar Autocomplete (`src/main/suggest.ts`, `src/renderer/suggest.ts`)**: Because HTML dropdowns inside `shellView` would sit behind the active `WebContentsView`, a floating `suggestView` renders suggestions *above* the page without stealing omnibar focus. It merges matching open tabs, bookmarks, and history with search completions — and skips remote autocomplete queries in Private tabs.
+- **Omnibar Autocomplete (`src/main/suggest.ts`, `src/renderer/suggest.ts`)**: Because HTML dropdowns inside `shellView` would sit behind the active `WebContentsView`, a floating `suggestView` renders suggestions *above* the page without stealing omnibar focus. Opening a blank New Tab focuses `#url-input` (and clicking `#url-input` triggers `focus` suggestions immediately for recent bookmarks & history before typing), merges open tabs/bookmarks/history with Brave/DDG/Google completions, and skips remote queries in Private tabs.
 - **General + Page-Aware AI Chat (`src/main/research.ts`)**: When on a real webpage, `<page>` is passed as optional context while still allowing general knowledge, coding, and follow-up questions (with the last 6 chat turns included). When on New Tab (`home.html`), general questions go straight to Gemini with no dummy page restriction.
 - `renderMarkdownInto(container, markdown)` safely builds DOM elements (`<p>`, `<ul>`, `<li>`, `<strong>`, `<code>`) without `innerHTML`.
 
@@ -135,7 +136,7 @@ This document grows after every milestone so you understand **every file and lin
 
 ### 1. Bookmarks & History (`src/main/library.ts`)
 - Persists bookmarks and up to 200 history visits in `glance-library.json`.
-- `TabManager` calls `onVisit` **only** when `tab.mode === 'normal'` and `isSafeWebUrl(url)` — Private and Agent tabs are **never** written to history.
+- `TabManager` calls `onVisit` **only** when `tab.mode === 'normal'` and `isSafeWebUrl(url)` across `did-navigate`, `did-stop-loading`, and `page-title-updated` (keeping the latest `<title>` while deduplicating URLs) — Private and Agent tabs are **never** written to history.
 
 ### 2. Concurrent Multi-Agent Dashboard (`src/main/agent.ts`)
 - `AgentController` manages a `Map<string, InternalRun>` so multiple independent agent tabs can run concurrently, each with its own snapshot diff, step count, approval gate, and pause/stop controls.

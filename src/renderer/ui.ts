@@ -90,6 +90,7 @@ interface BrowserState {
   activeSiteAllowed: boolean;
   totalBlocked: number;
   hasApiKey: boolean;
+  localAiModel: string | null;
   bookmarks: BookmarkEntry[];
   history: HistoryEntry[];
   downloads: DownloadItemInfo[];
@@ -530,8 +531,9 @@ function render(state: BrowserState): void {
     multiTabPicker.appendChild(label);
   }
 
-  aiBtnLabel.textContent = state.hasApiKey ? 'Ask AI' : 'Setup AI';
-  missingKeyBanner.classList.toggle('hidden', state.hasApiKey || activePane === 'settings' || activePane === 'library');
+  const aiReady = state.hasApiKey || Boolean(state.localAiModel);
+  aiBtnLabel.textContent = aiReady ? 'Ask AI' : 'Setup AI';
+  missingKeyBanner.classList.toggle('hidden', aiReady || activePane === 'settings' || activePane === 'library');
 
   // Agent pane
   agentRunsList.replaceChildren();
@@ -595,8 +597,12 @@ function render(state: BrowserState): void {
     ? `Listening on 127.0.0.1:${state.mcpPort} (token in ~/.glance/bridge.json)`
     : 'Bridge inactive';
 
-  if (state.hasApiKey && keyStatus.textContent === 'No key configured.') {
+  if (state.hasApiKey) {
     keyStatus.textContent = 'Gemini API key active (stored via macOS Keychain).';
+  } else if (state.localAiModel) {
+    keyStatus.textContent = `Local AI active via Ollama (${state.localAiModel}) — no API key needed.`;
+  } else {
+    keyStatus.textContent = 'No key configured (start Ollama for free local AI, or add an optional Gemini key).';
   }
 
   document.title = active?.title ? `${active.title} — Glance` : 'Glance';
@@ -625,13 +631,36 @@ urlForm.addEventListener('submit', async (event) => {
   urlInput.blur();
 });
 
-urlInput.addEventListener('input', () => {
+function sendSuggestUpdate(overrideQuery?: string): void {
   const rect = urlForm.getBoundingClientRect();
-  void window.glance.updateSuggest(urlInput.value, {
+  void window.glance.updateSuggest(overrideQuery ?? urlInput.value, {
     x: rect.left,
     y: rect.bottom + 4,
     width: rect.width,
   });
+}
+
+let selectUrlOnMouseUp = false;
+urlInput.addEventListener('mousedown', () => {
+  selectUrlOnMouseUp = document.activeElement !== urlInput;
+});
+urlInput.addEventListener('mouseup', (event) => {
+  if (selectUrlOnMouseUp) {
+    selectUrlOnMouseUp = false;
+    event.preventDefault();
+    urlInput.select();
+  }
+});
+
+urlInput.addEventListener('focus', () => {
+  const active = latestState?.tabs.find((t) => t.id === latestState?.activeTabId);
+  // If focused with current page URL unchanged, surface recent bookmarks & history immediately
+  const initialQuery = active?.url && urlInput.value === active.url ? '' : urlInput.value;
+  sendSuggestUpdate(initialQuery);
+});
+
+urlInput.addEventListener('input', () => {
+  sendSuggestUpdate();
 });
 
 urlInput.addEventListener('keydown', (event) => {
@@ -648,7 +677,7 @@ urlInput.addEventListener('keydown', (event) => {
 });
 
 urlInput.addEventListener('blur', () => {
-  setTimeout(() => void window.glance.hideSuggest(), 120);
+  setTimeout(() => void window.glance.hideSuggest(), 240);
 });
 
 // Find in Page

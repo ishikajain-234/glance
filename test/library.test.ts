@@ -63,4 +63,17 @@ test('buildLocalSuggestions ranks tabs, bookmarks, and history without duplicate
   assert.equal(suggestions[0].kind, 'tab');
   assert.equal(suggestions[1].kind, 'bookmark');
   assert.equal(suggestions[2].kind, 'history');
+
+  const emptyQuerySuggestions = buildLocalSuggestions(
+    '',
+    [],
+    [{ url: 'https://github.com', title: 'GitHub', addedAt: 1 }],
+    [
+      { url: 'https://github.com', title: 'GitHub', visitedAt: 2 },
+      { url: 'https://example.com', title: 'Example', visitedAt: 3 },
+    ]
+  );
+  assert.equal(emptyQuerySuggestions.length, 2);
+  assert.equal(emptyQuerySuggestions[0].kind, 'bookmark');
+  assert.equal(emptyQuerySuggestions[1].kind, 'history');
 });

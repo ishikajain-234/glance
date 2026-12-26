@@ -19,10 +19,35 @@ export function buildLocalSuggestions(
   history: HistoryEntry[]
 ): OmnibarSuggestion[] {
   const q = query.trim().toLowerCase();
-  if (!q) return [];
-
   const results: OmnibarSuggestion[] = [];
   const seenUrls = new Set<string>();
+
+  if (!q) {
+    // When omnibar is focused before typing, surface bookmarks and recent history immediately
+    for (const bm of bookmarks) {
+      if (seenUrls.has(bm.url)) continue;
+      seenUrls.add(bm.url);
+      results.push({
+        kind: 'bookmark',
+        title: bm.title,
+        subtitle: `Bookmark · ${bm.url}`,
+        value: bm.url,
+      });
+      if (results.length >= 3) break;
+    }
+    for (const h of history) {
+      if (seenUrls.has(h.url)) continue;
+      seenUrls.add(h.url);
+      results.push({
+        kind: 'history',
+        title: h.title,
+        subtitle: h.url,
+        value: h.url,
+      });
+      if (results.length >= 6) break;
+    }
+    return results;
+  }
 
   for (const tab of tabs) {
     if (!tab.url) continue;

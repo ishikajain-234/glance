@@ -110,6 +110,7 @@ export interface BrowserState {
   activeSiteAllowed: boolean;
   totalBlocked: number;
   hasApiKey: boolean;
+  localAiModel: string | null;
   bookmarks: BookmarkEntry[];
   history: HistoryEntry[];
   downloads: DownloadItemInfo[];

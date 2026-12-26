@@ -18,8 +18,8 @@ Glance combines a clean, distraction-free browsing experience with built-in trac
    - PII redaction (`[EMAIL]`, `[PHONE]`, Luhn `[CARD]`), Consent Preview before sending, `store: false`, and macOS Keychain API key encryption (`safeStorage`).
 3. **Resource Management**
    - Automatic idle tab sleeping (`wc.close()`), measuring real RAM freed via `app.getAppMetrics()`.
-4. **AI Chat, Multi-Tab Research, Concurrent Agents & MCP Bridge**
-   - Task-based Gemini model orchestration + automatic multi-model failover (`429`/`503` + `:generateContent` fallback).
+4. **Zero-Key Local AI, Multi-Tab Research, Concurrent Agents & MCP Bridge**
+   - **Zero-key local AI via Ollama (`127.0.0.1:11434`)** by default (auto-detecting local chat/tool models like `llama3.2` and `qwen2.5-coder`), plus offline extractive page summaries and optional Gemini API key support with `429`/`503` failover.
    - Conversational **Chat** with safe Markdown rendering, multi-tab comparison, and clickable `[n]` citations.
    - **Concurrent AI Agents** in isolated `agent-<id>` tabs (`click`, `type`, `select`, `scroll`, `open_url`, `back`, `ask_human`, `done`), snapshot diffs, prompt-injection scan, risky-action **Allow / Deny** gates, Pause/Resume/Stop, and deterministic `"open gmail"` quick-nav.
    - Authenticated `127.0.0.1` localhost bridge + zero-dependency stdio MCP server (`dist/src/mcp/server.js`).

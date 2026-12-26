@@ -6,9 +6,12 @@ import {
   isTransientCapacityError,
   parseGenerateContentResponse,
   parseInteractionResponse,
+  parseOllamaChatResponse,
   pickBestAvailableModel,
+  pickOllamaModel,
   selectModelForTask,
 } from '../src/main/ai';
+import { extractiveSummary } from '../src/main/research';
 import { diffSnapshots, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
 import { passesLuhn, redactPii } from '../src/main/redact';
 import { isRiskyAction } from '../src/main/risk';
@@ -160,4 +163,32 @@ test('resolveQuickNavigation handles direct site commands without an LLM turn', 
     onlyOpen: false,
   });
   assert.equal(resolveQuickNavigation('find the cheapest book'), null);
+});
+
+test('Ollama zero-key helpers select chat models and parse tool calls', () => {
+  const models = ['nomic-embed-text:latest', 'qwen2.5-coder:7b', 'llama3.2:latest', 'llama3.2:3b'];
+  assert.equal(pickOllamaModel(models, 'ask'), 'llama3.2:3b');
+  assert.equal(pickOllamaModel(models, 'agent'), 'qwen2.5-coder:7b');
+  assert.equal(pickOllamaModel(['nomic-embed-text:latest'], 'ask'), null);
+
+  const parsed = parseOllamaChatResponse(
+    {
+      message: {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ function: { name: 'open_url', arguments: { url: 'https://example.com' } } }],
+      },
+      prompt_eval_count: 100,
+      eval_count: 25,
+    },
+    'qwen2.5-coder:7b'
+  );
+  assert.equal(parsed.model, 'ollama:qwen2.5-coder:7b');
+  assert.deepEqual(parsed.toolCall, { name: 'open_url', args: { url: 'https://example.com' } });
+  assert.equal(parsed.tokens, 125);
+
+  const summary = extractiveSummary(
+    'URL: https://example.com\n[1] button "Go"\nThis is the first meaningful paragraph explaining Glance browser architecture cleanly.\nThis is another detailed sentence about privacy shields blocking third-party trackers.'
+  );
+  assert.equal(summary.includes('Glance browser architecture'), true);
 });

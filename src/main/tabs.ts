@@ -72,12 +72,14 @@ export class TabManager {
   });
   private getExtraState: () => {
     hasApiKey: boolean;
+    localAiModel: string | null;
     agents: { runs: AgentRunState[]; selectedRunId: string | null };
     bookmarks: BookmarkEntry[];
     history: HistoryEntry[];
     mcpPort: number | null;
   } = () => ({
     hasApiKey: false,
+    localAiModel: null,
     agents: { runs: [], selectedRunId: null },
     bookmarks: [],
     history: [],
@@ -106,6 +108,7 @@ export class TabManager {
   setExtraStateProvider(
     fn: () => {
       hasApiKey: boolean;
+      localAiModel: string | null;
       agents: { runs: AgentRunState[]; selectedRunId: string | null };
       bookmarks: BookmarkEntry[];
       history: HistoryEntry[];
@@ -436,6 +439,7 @@ export class TabManager {
       activeSiteAllowed: this.shield.isSiteAllowed(activeUrl),
       totalBlocked: this.shield.getTotalBlocked(),
       hasApiKey: extra.hasApiKey,
+      localAiModel: extra.localAiModel,
       bookmarks: extra.bookmarks,
       history: extra.history,
       downloads: this.downloads.slice(0, 6),
@@ -486,14 +490,25 @@ export class TabManager {
       }
       this.onChanged();
     });
-    wc.on('did-navigate', this.onChanged);
+    wc.on('did-navigate', (_event, url) => {
+      if (tab.mode === 'normal' && isSafeWebUrl(url) && this.onVisit) {
+        this.onVisit(url, wc.getTitle() || url);
+      }
+      this.onChanged();
+    });
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (isMainFrame && tab.mode === 'normal' && isSafeWebUrl(url) && this.onVisit) {
         this.onVisit(url, wc.getTitle() || url);
       }
       this.onChanged();
     });
-    wc.on('page-title-updated', this.onChanged);
+    wc.on('page-title-updated', (_event, title) => {
+      const currentUrl = wc.getURL();
+      if (tab.mode === 'normal' && isSafeWebUrl(currentUrl) && title && this.onVisit) {
+        this.onVisit(currentUrl, title);
+      }
+      this.onChanged();
+    });
     wc.on('found-in-page', (_event, result) => {
       this.findState = {
         active: true,

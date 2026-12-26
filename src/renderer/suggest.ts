@@ -36,10 +36,15 @@ bridge.onSuggestUpdate(({ items, selectedIndex }) => {
     sub.textContent = item.subtitle;
 
     btn.append(badge, title, sub);
-    btn.addEventListener('mousedown', (event) => {
+    let handled = false;
+    const choose = (event: Event) => {
       event.preventDefault();
+      if (handled) return;
+      handled = true;
       void bridge.pickSuggestion(item);
-    });
+    };
+    btn.addEventListener('mousedown', choose);
+    btn.addEventListener('click', choose);
     list.appendChild(btn);
   });
 });

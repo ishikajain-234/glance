@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import type { AgentDashboardState, AgentRunState, AgentStatus } from '../shared/types';
-import { runGeminiTurn, selectModelForTask, type ToolDeclaration } from './ai';
+import { detectOllamaModel, runGeminiTurn, selectModelForTask, type ToolDeclaration } from './ai';
 import {
   clickRef,
   goBack,
@@ -315,9 +315,7 @@ export class AgentController {
         run.history.push(`Opened ${initialUrl}`);
 
         if (onlyOpen) {
-          run.state.finalAnswer = apiKey
-            ? `Opened ${initialUrl}`
-            : `Opened ${initialUrl} (add a Gemini API key in the Key tab for multi-step AI tasks)`;
+          run.state.finalAnswer = `Opened ${initialUrl}`;
           this.setStatus(run, 'done', run.state.finalAnswer);
           return;
         }
@@ -328,7 +326,14 @@ export class AgentController {
       }
 
       if (!apiKey) {
-        throw new Error('Missing Gemini API key. Click "Key" in the AI panel to add a free Google AI Studio key.');
+        const localModel = await detectOllamaModel('agent');
+        if (!localModel) {
+          throw new Error(
+            'Start Ollama (local, free — no API key needed) or add an optional Gemini key in Settings.'
+          );
+        }
+        run.state.model = `ollama:${localModel}`;
+        this.onChanged();
       }
 
       for (let step = 1; step <= MAX_AGENT_STEPS; step++) {

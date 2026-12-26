@@ -4,7 +4,7 @@ import { app, BaseWindow, ipcMain, Menu, session, shell, WebContentsView } from 
 import { TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
-import { verifyApiKey } from './ai';
+import { detectOllamaModel, verifyApiKey } from './ai';
 import { LibraryStore } from './library';
 import { McpBridgeServer } from './mcp-bridge';
 import { PrivacyShield } from './privacy';
@@ -53,6 +53,21 @@ let findOpen = false;
 let currentSuggestions: OmnibarSuggestion[] = [];
 let selectedSuggestIndex = -1;
 let suggestSeq = 0;
+let cachedLocalAiModel: string | null = null;
+
+async function refreshLocalAiModel(): Promise<void> {
+  const detected = await detectOllamaModel('ask');
+  if (detected !== cachedLocalAiModel) {
+    cachedLocalAiModel = detected;
+    pushState();
+  }
+}
+
+function focusOmnibar(): void {
+  if (!shellView || shellView.webContents.isDestroyed()) return;
+  shellView.webContents.focus();
+  shellView.webContents.send('ui:focus-url');
+}
 
 function getContentRect(): Electron.Rectangle {
   if (!mainWindow) return { x: FRAME_GAP, y: TOP_CHROME_HEIGHT, width: 1264, height: 740 };
@@ -130,7 +145,9 @@ function registerIpc(): void {
     const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
     const mode: TabMode = isTabMode(obj.mode) ? obj.mode : 'normal';
     const url = typeof obj.url === 'string' ? obj.url : undefined;
-    return tabManager?.create(url, mode) ?? '';
+    const id = tabManager?.create(url, mode) ?? '';
+    if (!url || !url.trim()) focusOmnibar();
+    return id;
   });
 
   ipcMain.handle('tabs:activate', (event, id: unknown) => {
@@ -244,6 +261,7 @@ function registerIpc(): void {
     assertTrustedIpc(event, shellUrl);
     panelOpen = Boolean(open);
     layout();
+    if (panelOpen) void refreshLocalAiModel();
   });
 
   ipcMain.handle('ui:set-find', (event, open: unknown) => {
@@ -320,7 +338,7 @@ function registerIpc(): void {
       : { x: 180, y: 84, width: 600 }) as { x: number; y: number; width: number };
 
     const seq = ++suggestSeq;
-    if (!query.trim() || !tabManager || !library) {
+    if (!tabManager || !library) {
       hideSuggestOverlay();
       return;
     }
@@ -334,8 +352,8 @@ function registerIpc(): void {
     selectedSuggestIndex = -1;
     showSuggestOverlay(rect);
 
-    // Privacy: in Private tabs, do NOT leak keystrokes to remote autocomplete APIs
-    if (activeTab?.mode === 'private') return;
+    // Privacy: in Private tabs or empty input, do NOT leak keystrokes to remote autocomplete APIs
+    if (!query.trim() || activeTab?.mode === 'private') return;
 
     const remoteQueries = await fetchSearchCompletions(query, st.searchEngine);
     if (seq !== suggestSeq) return; // Stale keystroke
@@ -465,8 +483,22 @@ function installMenu(): void {
     {
       label: 'File',
       submenu: [
-        { label: 'New Tab', accelerator: 'CmdOrCtrl+T', click: () => tabManager?.create(undefined, 'normal') },
-        { label: 'New Private Tab', accelerator: 'CmdOrCtrl+Shift+N', click: () => tabManager?.create(undefined, 'private') },
+        {
+          label: 'New Tab',
+          accelerator: 'CmdOrCtrl+T',
+          click: () => {
+            tabManager?.create(undefined, 'normal');
+            focusOmnibar();
+          },
+        },
+        {
+          label: 'New Private Tab',
+          accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => {
+            tabManager?.create(undefined, 'private');
+            focusOmnibar();
+          },
+        },
         { label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => tabManager?.reopenClosedTab() },
         {
           label: 'Close Tab',
@@ -611,6 +643,7 @@ async function createBrowserWindow(): Promise<void> {
     const lib = library?.getData() ?? { bookmarks: [], history: [] };
     return {
       hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
+      localAiModel: cachedLocalAiModel,
       agents: agent!.getDashboardState(),
       bookmarks: lib.bookmarks,
       history: lib.history,
@@ -622,7 +655,9 @@ async function createBrowserWindow(): Promise<void> {
   await shellView.webContents.loadFile(shellHtmlPath);
   await suggestView.webContents.loadFile(suggestHtmlPath);
   tabManager.create(undefined, 'normal');
+  focusOmnibar();
   resources.start();
+  void refreshLocalAiModel();
 }
 
 app.whenReady().then(async () => {

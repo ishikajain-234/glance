@@ -1,10 +1,14 @@
 /**
- * Gemini API client with task-based model orchestration (`store: false` on Interactions),
- * automatic failover across healthy Gemini models on 429/503 capacity spikes,
- * and `v1beta/models/:generateContent` fallback with live model discovery.
+ * AI client supporting:
+ * 1) Zero-key local Ollama (`http://127.0.0.1:11434`) by default when no API key is set.
+ * 2) Optional Gemini API with task-based model orchestration (`store: false` on Interactions),
+ *    automatic failover across healthy Gemini models on 429/503 capacity spikes,
+ *    and `v1beta/models/:generateContent` fallback.
  */
 
 export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research';
+
+const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
 
 export const MODEL_CHAIN_BY_TASK: Record<AiTaskKind, string[]> = {
   ask: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon'],
@@ -84,6 +88,138 @@ interface ModelsListResponse {
 }
 
 const discoveredModelsCache = new Map<string, string[]>();
+
+interface OllamaTagsResponse {
+  models?: Array<{ name?: string; model?: string }>;
+}
+
+interface OllamaChatResponse {
+  model?: string;
+  message?: {
+    role?: string;
+    content?: string;
+    tool_calls?: Array<{
+      function?: { name?: string; arguments?: Record<string, unknown> | string };
+    }>;
+  };
+  prompt_eval_count?: number;
+  eval_count?: number;
+  error?: string;
+}
+
+/**
+ * Pure helper: selects the best locally installed Ollama chat model for the given task,
+ * ignoring embedding-only models (`nomic-embed-text`, `mxbai-embed-large`, etc.).
+ */
+export function pickOllamaModel(models: string[], task: AiTaskKind): string | null {
+  const chatModels = models.filter((m) => m && !/embed/i.test(m));
+  if (chatModels.length === 0) return null;
+
+  const preferredOrder =
+    task === 'agent' || task === 'research'
+      ? ['qwen2.5-coder', 'qwen2.5', 'llama3.2:latest', 'llama3.2', 'llama3']
+      : ['llama3.2:3b', 'llama3.2:latest', 'llama3.2', 'qwen2.5-coder', 'llama3'];
+
+  for (const prefix of preferredOrder) {
+    const match = chatModels.find((m) => m.toLowerCase().startsWith(prefix));
+    if (match) return match;
+  }
+  return chatModels[0];
+}
+
+/**
+ * Pure parser for local Ollama `/api/chat` responses (including function tool_calls).
+ */
+export function parseOllamaChatResponse(data: OllamaChatResponse, model: string): AiTurnResult {
+  const msg = data.message ?? {};
+  const firstCall = msg.tool_calls?.[0]?.function;
+  let toolCall: { name: string; args: Record<string, unknown> } | null = null;
+
+  if (firstCall?.name) {
+    let args: Record<string, unknown> = {};
+    if (typeof firstCall.arguments === 'string') {
+      try {
+        args = JSON.parse(firstCall.arguments) as Record<string, unknown>;
+      } catch {
+        args = {};
+      }
+    } else if (firstCall.arguments && typeof firstCall.arguments === 'object') {
+      args = firstCall.arguments;
+    }
+    toolCall = { name: firstCall.name, args };
+  }
+
+  return {
+    model: `ollama:${model}`,
+    text: (msg.content ?? '').trim(),
+    toolCall,
+    tokens: (data.prompt_eval_count ?? 0) + (data.eval_count ?? 0),
+  };
+}
+
+export async function listOllamaModels(timeoutMs = 700): Promise<string[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${OLLAMA_BASE_URL}/api/tags`, { signal: controller.signal });
+    if (!res.ok) return [];
+    const data = (await res.json()) as OllamaTagsResponse;
+    return (data.models ?? [])
+      .map((m) => m.name || m.model || '')
+      .filter((name) => name.length > 0);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function detectOllamaModel(task: AiTaskKind = 'ask'): Promise<string | null> {
+  const models = await listOllamaModels();
+  return pickOllamaModel(models, task);
+}
+
+async function callOllamaTurn(params: {
+  model: string;
+  systemInstruction: string;
+  input: string;
+  tools?: ToolDeclaration[];
+  maxOutputTokens?: number;
+}): Promise<AiTurnResult> {
+  const body: Record<string, unknown> = {
+    model: params.model,
+    stream: false,
+    messages: [
+      ...(params.systemInstruction ? [{ role: 'system', content: params.systemInstruction }] : []),
+      { role: 'user', content: params.input },
+    ],
+    options: {
+      num_predict: params.maxOutputTokens ?? 900,
+    },
+  };
+
+  if (params.tools && params.tools.length > 0) {
+    body.tools = params.tools.map((t) => ({
+      type: 'function',
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters ?? { type: 'object', properties: {} },
+      },
+    }));
+  }
+
+  const res = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json()) as OllamaChatResponse;
+  if (!res.ok) {
+    throw new Error(json.error || `Ollama HTTP ${res.status}`);
+  }
+  return parseOllamaChatResponse(json, params.model);
+}
 
 /**
  * Pure parser for Interactions API responses (supports `steps` and `outputs` fields).
@@ -282,7 +418,19 @@ export async function runGeminiTurn(params: {
   maxOutputTokens?: number;
 }): Promise<AiTurnResult> {
   if (!params.apiKey) {
-    throw new Error('Missing Gemini API key. Open Key in the AI panel to add one.');
+    const localModel = await detectOllamaModel(params.task);
+    if (localModel) {
+      return callOllamaTurn({
+        model: localModel,
+        systemInstruction: params.systemInstruction,
+        input: params.input,
+        tools: params.tools,
+        maxOutputTokens: params.maxOutputTokens,
+      });
+    }
+    throw new Error(
+      'No Gemini key set and local Ollama is not running. Start Ollama for free zero-key AI, or add an optional Gemini key in Settings.'
+    );
   }
 
   const chain = getModelChainForTask(params.task);
