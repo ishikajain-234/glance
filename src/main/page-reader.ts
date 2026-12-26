@@ -5,6 +5,8 @@ export interface PageElement {
   role: string;
   name: string;
   inputType?: string;
+  href?: string;
+  value?: string;
 }
 
 export interface PageSnapshot {
@@ -76,12 +78,25 @@ export function collectPageInDom(): PageSnapshot {
     if (!isVisible(el)) continue;
     ref += 1;
     el.setAttribute('data-glance-ref', String(ref));
-    const inputType = el.tagName.toLowerCase() === 'input' ? (el as HTMLInputElement).type : undefined;
+    const tag = el.tagName.toLowerCase();
+    const inputType = tag === 'input' ? (el as HTMLInputElement).type : undefined;
+    const rawHref = tag === 'a' ? (el as HTMLAnchorElement).href : '';
+    const href =
+      rawHref && (rawHref.startsWith('http://') || rawHref.startsWith('https://'))
+        ? rawHref.slice(0, 100)
+        : undefined;
+    const rawVal =
+      (tag === 'input' && inputType !== 'password') || tag === 'textarea'
+        ? (el as HTMLInputElement).value.trim()
+        : '';
+    const value = rawVal ? rawVal.slice(0, 40) : undefined;
     elements.push({
       ref,
       role: roleOf(el),
       name: nameOf(el) || '(unlabeled)',
       ...(inputType ? { inputType } : {}),
+      ...(href ? { href } : {}),
+      ...(value ? { value } : {}),
     });
     if (elements.length >= 160) break;
   }
@@ -103,7 +118,11 @@ export function collectPageInDom(): PageSnapshot {
     }
   }
 
-  const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+  const text = (document.body?.innerText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   return {
     url: window.location.href,
     title: document.title,
@@ -130,7 +149,12 @@ export function formatSnapshot(
     snap.text.length > maxTextChars ? `${snap.text.slice(0, maxTextChars)}…` : snap.text;
   const lines = snap.elements
     .slice(0, maxElements)
-    .map((e) => `[${e.ref}] ${e.role}${e.inputType ? `(${e.inputType})` : ''} "${e.name}"`);
+    .map((e) => {
+      const meta = [e.value ? `value="${e.value}"` : '', e.href ? `-> ${e.href}` : '']
+        .filter(Boolean)
+        .join(' ');
+      return `[${e.ref}] ${e.role}${e.inputType ? `(${e.inputType})` : ''} "${e.name}"${meta ? ` (${meta})` : ''}`;
+    });
 
   return [
     `URL: ${snap.url}`,
@@ -141,6 +165,25 @@ export function formatSnapshot(
     '',
     '--- Interactive Elements ---',
     lines.length > 0 ? lines.join('\n') : '(none)',
+  ].join('\n');
+}
+
+/**
+ * Pure helper: formats readable markdown + key links for CLI agents and human export.
+ */
+export function extractReadableContent(snap: PageSnapshot, maxChars = 6000): string {
+  const clipped = snap.text.length > maxChars ? `${snap.text.slice(0, maxChars)}…` : snap.text;
+  const links = snap.elements
+    .filter((e) => e.role === 'link' && e.href)
+    .slice(0, 30)
+    .map((e) => `- [${e.name}](${e.href}) [ref=${e.ref}]`);
+
+  return [
+    `# ${snap.title || 'Untitled'}`,
+    `URL: ${snap.url}`,
+    '',
+    clipped || '(empty)',
+    ...(links.length > 0 ? ['', '## Links', ...links] : []),
   ].join('\n');
 }
 

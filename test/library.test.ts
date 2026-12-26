@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { filterLibraryItems, recordHistoryItem, toggleBookmarkItem } from '../src/main/library';
 import { isAuthorizedBridgeRequest } from '../src/main/mcp-bridge';
 import { buildLocalSuggestions } from '../src/main/suggest';
+import { parseCliArgs } from '../src/cli/glance-cli';
 
 test('toggleBookmarkItem adds and removes safe http(s) bookmarks only', () => {
   let list = toggleBookmarkItem([], 'https://github.com', 'GitHub', 100);
@@ -76,4 +77,13 @@ test('buildLocalSuggestions ranks tabs, bookmarks, and history without duplicate
   assert.equal(emptyQuerySuggestions.length, 2);
   assert.equal(emptyQuerySuggestions[0].kind, 'bookmark');
   assert.equal(emptyQuerySuggestions[1].kind, 'history');
+});
+
+test('parseCliArgs handles flags and positional values cleanly', () => {
+  const parsed = parseCliArgs(['type', '4', 'hello world', '--submit', '--tab', 'tab-2', '--json']);
+  assert.equal(parsed.cmd, 'type');
+  assert.deepEqual(parsed.positionals, ['4', 'hello world']);
+  assert.equal(parsed.submit, true);
+  assert.equal(parsed.tabId, 'tab-2');
+  assert.equal(parsed.json, true);
 });

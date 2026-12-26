@@ -102,6 +102,22 @@ export interface AgentDashboardState {
   selectedRunId: string | null;
 }
 
+export interface CliEvent {
+  time: number;
+  tool: string;
+  tabId: string;
+  summary: string;
+  status: 'done' | 'error';
+}
+
+export interface CliBridgeStatus {
+  port: number | null;
+  paused: boolean;
+  totalCalls: number;
+  activeTabId: string | null;
+  recentEvents: CliEvent[];
+}
+
 export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
@@ -116,6 +132,7 @@ export interface BrowserState {
   downloads: DownloadItemInfo[];
   find: FindState;
   mcpPort: number | null;
+  cli: CliBridgeStatus;
   resources: ResourceSummary;
   agents: AgentDashboardState;
 }

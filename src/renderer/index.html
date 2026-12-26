@@ -141,16 +141,32 @@
             <div class="composer">
               <div class="quick-chips">
                 <button id="summarize-btn" type="button" class="chip">Summarize page</button>
+                <button id="takeaways-btn" type="button" class="chip">Key takeaways</button>
+                <button id="links-btn" type="button" class="chip">Extract facts</button>
               </div>
               <form id="chat-form" class="composer-box">
-                <textarea id="chat-input" rows="2" placeholder="Ask about this page…"></textarea>
+                <textarea id="chat-input" rows="2" placeholder="Ask anything or about this page…"></textarea>
                 <button id="chat-send-btn" type="submit" class="primary">Send</button>
               </form>
             </div>
           </section>
 
-          <!-- Controlled AI Agent -->
+          <!-- Controlled AI & CLI Agents -->
           <section id="pane-agent" class="pane hidden">
+            <div class="cli-card">
+              <div class="sub-header">
+                <span id="cli-bridge-badge">CLI Bridge: Ready</span>
+                <div class="row-actions">
+                  <button id="cli-copy-mcp-btn" type="button" class="text-btn">Copy MCP</button>
+                  <button id="cli-copy-cli-btn" type="button" class="text-btn">Copy CLI</button>
+                  <button id="cli-pause-btn" type="button" class="text-btn">Pause CLI</button>
+                </div>
+              </div>
+              <div id="cli-events-list" class="cli-events muted">
+                Waiting for Claude Code, Gemini CLI, or glance-cli…
+              </div>
+            </div>
+
             <form id="agent-form" class="stack">
               <input id="agent-url-input" type="text" placeholder="Start URL (optional, e.g. books.toscrape.com)" />
               <textarea id="agent-goal-input" rows="2" placeholder="What should the agent do? (e.g. open gmail)"></textarea>

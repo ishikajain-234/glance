@@ -862,3 +862,55 @@ body {
   font-weight: 600;
   color: #cfd6e6;
 }
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.copy-btn {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.cli-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.cli-events {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 82px;
+  overflow-y: auto;
+}
+
+.cli-event {
+  font-size: 11px;
+  color: #bcc5d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cli-event.err {
+  color: var(--red);
+}

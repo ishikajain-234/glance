@@ -5,13 +5,15 @@
   "description": "Privacy-first, AI-ready browser built on Electron and TypeScript.",
   "main": "dist/src/main/main.js",
   "bin": {
-    "glance-mcp": "dist/src/mcp/server.js"
+    "glance-mcp": "dist/src/mcp/server.js",
+    "glance-cli": "dist/src/cli/glance-cli.js"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "build:main": "tsc -p tsconfig.json",
     "build:renderer": "tsc -p tsconfig.renderer.json",
     "build": "npm run build:main && npm run build:renderer",
+    "cli": "node dist/src/cli/glance-cli.js",
     "start": "npm run build && electron .",
     "test": "npm run build:main && node --test dist/test/*.test.js"
   },

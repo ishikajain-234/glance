@@ -107,7 +107,8 @@ This document grows after every milestone so you understand **every file and lin
 - **`scanForInjection(snap)`**: Checks visible and hidden text for prompt-injection phrases like *"ignore previous instructions"* and raises a UI warning.
 
 ### 3. Task-Based AI Orchestration: Zero-Key Local Ollama + Optional Gemini (`src/main/ai.ts`)
-- **Zero-key local default (Ollama at `http://127.0.0.1:11434`):** When no Gemini API key is configured, `detectOllamaModel()` queries `/api/tags` and `pickOllamaModel()` chooses an appropriate local chat model (`llama3.2:3b`/`llama3.2:latest` for fast Q&A/summarization; `qwen2.5-coder` or `llama3.2:latest` for agent tool-calling and research, skipping embedding-only models). `callOllamaTurn()` calls `/api/chat` with `tools` support and `parseOllamaChatResponse()` normalizes tool calls and text identically to Gemini.
+- **Page snapshots, link hints & Markdown export (`src/main/page-reader.ts`)**: `collectPageInDom()` preserves block newlines, tags interactive controls with `[ref]`, attaches link `href` hints and non-password input values, and scans hidden elements for prompt injection. `extractReadableContent()` exports clean Markdown + links for CLI agents and human workflows.
+- **Zero-key local default (Ollama at `http://127.0.0.1:11434`):** When no Gemini API key is configured, `detectOllamaModel()` queries `/api/tags` and `pickOllamaModel()` chooses an appropriate local chat model (`llama3.2:3b`/`llama3.2:latest` for chat; `qwen2.5-coder` or `llama3.2:latest` for agent tool calling and research, skipping embedding models). `callOllamaTurn()` sends native multi-turn `messages` to `/api/chat` with `tools`, and `parseOllamaChatResponse()` also parses JSON tool calls (`parseToolCallFromText`) if smaller models emit JSON inside text.
 - **Offline extractive fallback (`extractiveSummary` in `src/main/research.ts`):** Even if Ollama is stopped and no Gemini key exists, **Summarize page** produces a quick local bullet summary without failing.
 - **Optional Gemini API:** When a key is saved, `runGeminiTurn()` uses `https://generativelanguage.googleapis.com/v1beta/interactions` (`store: false`) with automatic failover across healthy models (`429`/`503` + `:generateContent` fallback):
   - `ask` / `summarize` → `gemini-3.5-flash-lite` (fast, lowest cost)
@@ -117,7 +118,7 @@ This document grows after every milestone so you understand **every file and lin
 ### 4. Trusted Actions & Controlled Agent (`src/main/page-actions.ts`, `risk.ts`, `agent.ts`)
 - **Trusted events**: Instead of `el.click()`, `clickRef` finds the element's center and dispatches Chromium `sendInputEvent` mouse events (`typeIntoRef` uses `insertText`), which works cleanly on modern React/SPA sites.
 - **Safety gates**: Agent runs in its own isolated `agent-<id>` partition (`🤖` tab) so it has **no access** to your personal cookies. `isRiskyAction` pauses for human **Allow / Deny** on purchase/delete/submit/password targets, `ask_human` pauses for logins/CAPTCHAs, and the loop caps at 15 steps with Pause/Resume/Stop.
-- **Deterministic quick navigation (`resolveQuickNavigation`)**: Simple commands like `"open gmail"` or `"go to github.com"` navigate immediately without spending an LLM API call (and work even before an API key is configured).
+- **Deterministic quick navigation (`resolveQuickNavigation`)**: Commands like `"open gmail"`, `"go to github.com"`, or `"search for ..."` navigate immediately on Step 0 without burning an LLM call, while `press_key` and `wait` expand built-in agent coverage.
 
 ---
 
@@ -141,9 +142,10 @@ This document grows after every milestone so you understand **every file and lin
 ### 2. Concurrent Multi-Agent Dashboard (`src/main/agent.ts`)
 - `AgentController` manages a `Map<string, InternalRun>` so multiple independent agent tabs can run concurrently, each with its own snapshot diff, step count, approval gate, and pause/stop controls.
 
-### 3. Localhost Bridge & Zero-Dependency MCP Server (`src/main/mcp-bridge.ts`, `src/mcp/server.ts`)
-- `McpBridgeServer` binds strictly to `127.0.0.1` on an ephemeral port and writes `{ port, token, pid }` to `~/.glance/bridge.json` with `0600` permissions.
-- `src/mcp/server.ts` implements MCP JSON-RPC 2.0 over `stdin`/`stdout` (zero `console.log`), letting CLI agents call `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_scroll`, and `browser_back` on an isolated Glance tab.
+### 3. CLI-Agent-First Bridge, `glance-cli` & 15-Tool MCP Server (`src/main/mcp-bridge.ts`, `src/mcp/server.ts`, `src/cli/glance-cli.ts`)
+- `McpBridgeServer` binds strictly to `127.0.0.1` on an ephemeral port and writes `{ port, token, pid }` to `~/.glance/bridge.json` (`0600`). External CLI agents can target isolated `agent` tabs (`tabId`), create/close isolated tabs, read `extract` Markdown, read tab `console` logs, capture PNG `screenshot`s, wait for dynamic SPA text, and press keys — while **never** accessing personal `normal` or `private` tabs.
+- Every CLI call updates `CliBridgeStatus.recentEvents` live in the **Agent** panel, where the user can copy 1-line setup commands (`Copy MCP` / `Copy CLI`) or toggle **Pause CLI** as an instant human kill-switch.
+- `src/mcp/server.ts` (`glance-mcp`) exposes 15 MCP JSON-RPC 2.0 tools over `stdin`/`stdout`, and `src/cli/glance-cli.ts` (`glance-cli`) provides a zero-dependency shell CLI for terminal-first coding agents (`Claude Code`, `Codex`, `Gemini CLI`, shell scripts).
 
 
 

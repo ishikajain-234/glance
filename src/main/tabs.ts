@@ -5,6 +5,7 @@ import {
   AgentRunState,
   BookmarkEntry,
   BrowserState,
+  CliBridgeStatus,
   DownloadItemInfo,
   FindState,
   HistoryEntry,
@@ -30,6 +31,7 @@ interface ManagedTab {
   blockedCount: number;
   loadStartedAt: number | null;
   loadMs: number | null;
+  consoleLogs: string[];
 }
 
 export function partitionForTab(id: string, mode: TabMode): string {
@@ -77,6 +79,7 @@ export class TabManager {
     bookmarks: BookmarkEntry[];
     history: HistoryEntry[];
     mcpPort: number | null;
+    cli: CliBridgeStatus;
   } = () => ({
     hasApiKey: false,
     localAiModel: null,
@@ -84,6 +87,7 @@ export class TabManager {
     bookmarks: [],
     history: [],
     mcpPort: null,
+    cli: { port: null, paused: false, totalCalls: 0, activeTabId: null, recentEvents: [] },
   });
 
   constructor(
@@ -113,6 +117,7 @@ export class TabManager {
       bookmarks: BookmarkEntry[];
       history: HistoryEntry[];
       mcpPort: number | null;
+      cli: CliBridgeStatus;
     }
   ): void {
     this.getExtraState = fn;
@@ -135,6 +140,7 @@ export class TabManager {
       blockedCount: 0,
       loadStartedAt: null,
       loadMs: null,
+      consoleLogs: [],
     };
 
     this.tabs.set(id, tab);
@@ -367,6 +373,33 @@ export class TabManager {
     return null;
   }
 
+  getAgentTab(tabId?: string): { tabId: string; wc: WebContents } | null {
+    if (tabId) {
+      const target = this.tabs.get(tabId);
+      if (
+        target &&
+        target.mode === 'agent' &&
+        target.view &&
+        !target.view.webContents.isDestroyed()
+      ) {
+        return { tabId: target.id, wc: target.view.webContents };
+      }
+      return null;
+    }
+    return this.getActiveAgentTab();
+  }
+
+  closeAgentTab(tabId: string): boolean {
+    const target = this.tabs.get(tabId);
+    if (!target || target.mode !== 'agent') return false;
+    this.close(tabId);
+    return true;
+  }
+
+  getConsoleLogs(tabId: string): string[] {
+    return [...(this.tabs.get(tabId)?.consoleLogs ?? [])];
+  }
+
   getSleepCandidates(): SleepCandidate[] {
     const list: SleepCandidate[] = [];
     for (const id of this.order) {
@@ -445,6 +478,7 @@ export class TabManager {
       downloads: this.downloads.slice(0, 6),
       find: { ...this.findState },
       mcpPort: extra.mcpPort,
+      cli: extra.cli,
       resources: this.getResourcesSummary(),
       agents: extra.agents,
     };
@@ -508,6 +542,11 @@ export class TabManager {
         this.onVisit(currentUrl, title);
       }
       this.onChanged();
+    });
+    wc.on('console-message', (details) => {
+      const entry = `[${details.level}] ${details.message}`;
+      tab.consoleLogs.push(entry);
+      if (tab.consoleLogs.length > 40) tab.consoleLogs.shift();
     });
     wc.on('found-in-page', (_event, result) => {
       this.findState = {

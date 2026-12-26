@@ -39,6 +39,11 @@ export interface ToolDeclaration {
   parameters?: Record<string, unknown>;
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface AiTurnResult {
   model: string;
   text: string;
@@ -128,11 +133,50 @@ export function pickOllamaModel(models: string[], task: AiTaskKind): string | nu
 }
 
 /**
+ * Pure helper: extracts a JSON tool invocation from plain text if a local model outputs
+ * `{"name": "...", "arguments": {...}}` inside content instead of structured `tool_calls`.
+ */
+export function parseToolCallFromText(
+  content: string
+): { name: string; args: Record<string, unknown> } | null {
+  const trimmed = content.trim();
+  if (!trimmed) return null;
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = (fenced ? fenced[1] : trimmed).trim();
+  if (!candidate.startsWith('{') || !candidate.endsWith('}')) return null;
+
+  try {
+    const parsed = JSON.parse(candidate) as {
+      name?: unknown;
+      tool?: unknown;
+      arguments?: unknown;
+      args?: unknown;
+    };
+    const name =
+      typeof parsed.name === 'string'
+        ? parsed.name
+        : typeof parsed.tool === 'string'
+          ? parsed.tool
+          : null;
+    if (!name) return null;
+    const rawArgs = parsed.arguments ?? parsed.args;
+    const args =
+      rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+        ? (rawArgs as Record<string, unknown>)
+        : {};
+    return { name, args };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Pure parser for local Ollama `/api/chat` responses (including function tool_calls).
  */
 export function parseOllamaChatResponse(data: OllamaChatResponse, model: string): AiTurnResult {
   const msg = data.message ?? {};
   const firstCall = msg.tool_calls?.[0]?.function;
+  const text = (msg.content ?? '').trim();
   let toolCall: { name: string; args: Record<string, unknown> } | null = null;
 
   if (firstCall?.name) {
@@ -147,11 +191,13 @@ export function parseOllamaChatResponse(data: OllamaChatResponse, model: string)
       args = firstCall.arguments;
     }
     toolCall = { name: firstCall.name, args };
+  } else {
+    toolCall = parseToolCallFromText(text);
   }
 
   return {
     model: `ollama:${model}`,
-    text: (msg.content ?? '').trim(),
+    text: toolCall ? '' : text,
     toolCall,
     tokens: (data.prompt_eval_count ?? 0) + (data.eval_count ?? 0),
   };
@@ -183,15 +229,21 @@ async function callOllamaTurn(params: {
   model: string;
   systemInstruction: string;
   input: string;
+  messages?: ChatMessage[];
   tools?: ToolDeclaration[];
   maxOutputTokens?: number;
 }): Promise<AiTurnResult> {
+  const historyMessages =
+    params.messages && params.messages.length > 0
+      ? params.messages
+      : [{ role: 'user' as const, content: params.input }];
+
   const body: Record<string, unknown> = {
     model: params.model,
     stream: false,
     messages: [
       ...(params.systemInstruction ? [{ role: 'system', content: params.systemInstruction }] : []),
-      { role: 'user', content: params.input },
+      ...historyMessages,
     ],
     options: {
       num_predict: params.maxOutputTokens ?? 900,
@@ -414,6 +466,7 @@ export async function runGeminiTurn(params: {
   task: AiTaskKind;
   systemInstruction: string;
   input: string;
+  messages?: ChatMessage[];
   tools?: ToolDeclaration[];
   maxOutputTokens?: number;
 }): Promise<AiTurnResult> {
@@ -424,6 +477,7 @@ export async function runGeminiTurn(params: {
         model: localModel,
         systemInstruction: params.systemInstruction,
         input: params.input,
+        messages: params.messages,
         tools: params.tools,
         maxOutputTokens: params.maxOutputTokens,
       });

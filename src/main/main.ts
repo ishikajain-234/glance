@@ -471,6 +471,11 @@ function registerIpc(): void {
     agent?.resolveApproval(allowed, runId);
   });
 
+  ipcMain.handle('cli:set-paused', (event, paused: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    mcpBridge?.setPaused(Boolean(paused));
+  });
+
   ipcMain.handle('tabs:state', (event) => {
     assertTrustedIpc(event, shellUrl);
     return tabManager!.getState();
@@ -627,14 +632,27 @@ async function createBrowserWindow(): Promise<void> {
   );
 
   mcpBridge = new McpBridgeServer({
-    ensureAgentTab: () => {
-      const tabId = tabManager!.create(undefined, 'agent');
+    ensureAgentTab: (url) => {
+      const tabId = tabManager!.create(url, 'agent');
       const wc = tabManager!.getWebContents(tabId)!;
       return { tabId, wc };
     },
-    getActiveAgentTab: () => tabManager?.getActiveAgentTab() ?? null,
-    listTabsSummary: () =>
-      tabManager?.getState().tabs.map((t) => ({ id: t.id, title: t.title, url: t.url, mode: t.mode })) ?? [],
+    getAgentTab: (tabId) => tabManager?.getAgentTab(tabId) ?? null,
+    closeAgentTab: (tabId) => tabManager?.closeAgentTab(tabId) ?? false,
+    getConsoleLogs: (tabId) => tabManager?.getConsoleLogs(tabId) ?? [],
+    listTabsSummary: () => {
+      const st = tabManager?.getState();
+      return (
+        st?.tabs.map((t) => ({
+          id: t.id,
+          title: t.title,
+          url: t.url,
+          mode: t.mode,
+          active: t.id === st.activeTabId,
+        })) ?? []
+      );
+    },
+    onStateChanged: pushState,
   });
   await mcpBridge.start();
 
@@ -648,6 +666,13 @@ async function createBrowserWindow(): Promise<void> {
       bookmarks: lib.bookmarks,
       history: lib.history,
       mcpPort: mcpBridge?.getPort() ?? null,
+      cli: mcpBridge?.getStatus() ?? {
+        port: null,
+        paused: false,
+        totalCalls: 0,
+        activeTabId: null,
+        recentEvents: [],
+      },
     };
   });
 

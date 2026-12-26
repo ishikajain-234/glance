@@ -7,12 +7,13 @@ import {
   parseGenerateContentResponse,
   parseInteractionResponse,
   parseOllamaChatResponse,
+  parseToolCallFromText,
   pickBestAvailableModel,
   pickOllamaModel,
   selectModelForTask,
 } from '../src/main/ai';
 import { extractiveSummary } from '../src/main/research';
-import { diffSnapshots, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
+import { diffSnapshots, extractReadableContent, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
 import { passesLuhn, redactPii } from '../src/main/redact';
 import { isRiskyAction } from '../src/main/risk';
 
@@ -162,7 +163,11 @@ test('resolveQuickNavigation handles direct site commands without an LLM turn', 
     url: 'https://mail.google.com',
     onlyOpen: false,
   });
-  assert.equal(resolveQuickNavigation('find the cheapest book'), null);
+  assert.deepEqual(resolveQuickNavigation('search for ergonomic keyboard', 'brave'), {
+    url: 'https://search.brave.com/search?q=ergonomic%20keyboard',
+    onlyOpen: false,
+  });
+  assert.equal(resolveQuickNavigation('compare prices on this page'), null);
 });
 
 test('Ollama zero-key helpers select chat models and parse tool calls', () => {
@@ -191,4 +196,23 @@ test('Ollama zero-key helpers select chat models and parse tool calls', () => {
     'URL: https://example.com\n[1] button "Go"\nThis is the first meaningful paragraph explaining Glance browser architecture cleanly.\nThis is another detailed sentence about privacy shields blocking third-party trackers.'
   );
   assert.equal(summary.includes('Glance browser architecture'), true);
+
+  assert.deepEqual(
+    parseToolCallFromText('```json\n{"name":"click","arguments":{"ref":7}}\n```'),
+    { name: 'click', args: { ref: 7 } }
+  );
+  const textToolTurn = parseOllamaChatResponse(
+    { message: { role: 'assistant', content: '{"name":"scroll","arguments":{"direction":"down"}}' } },
+    'llama3.2:latest'
+  );
+  assert.deepEqual(textToolTurn.toolCall, { name: 'scroll', args: { direction: 'down' } });
+
+  const readable = extractReadableContent({
+    url: 'https://example.com',
+    title: 'Docs',
+    text: 'Welcome to Glance.',
+    elements: [{ ref: 3, role: 'link', name: 'Guide', href: 'https://example.com/guide' }],
+    hiddenTextSamples: [],
+  });
+  assert.equal(readable.includes('[Guide](https://example.com/guide)'), true);
 });

@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('glance', {
   agentStop: (runId?: string): Promise<void> => ipcRenderer.invoke('agent:stop', runId),
   agentApprove: (allowed: boolean, runId?: string): Promise<void> =>
     ipcRenderer.invoke('agent:approve', { allowed, runId }),
+  setCliPaused: (paused: boolean): Promise<void> =>
+    ipcRenderer.invoke('cli:set-paused', paused),
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('tabs:state'),
   onStateChange: (listener: (state: BrowserState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => listener(state);

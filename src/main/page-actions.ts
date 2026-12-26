@@ -107,9 +107,68 @@ export async function selectOptionRef(
   return ok ? `Selected "${value}" on [${ref}]` : `Option "${value}" not found on [${ref}]`;
 }
 
-export async function scrollPage(wc: WebContents, direction: 'up' | 'down'): Promise<string> {
-  const deltaY = direction === 'down' ? 520 : -520;
-  await wc.executeJavaScript(`window.scrollBy(0, ${deltaY})`);
+const ALLOWED_KEYS = new Map<string, string>([
+  ['enter', 'Return'],
+  ['return', 'Return'],
+  ['escape', 'Escape'],
+  ['esc', 'Escape'],
+  ['tab', 'Tab'],
+  ['arrowdown', 'Down'],
+  ['down', 'Down'],
+  ['arrowup', 'Up'],
+  ['up', 'Up'],
+  ['backspace', 'Backspace'],
+]);
+
+export async function pressKey(wc: WebContents, rawKey: string): Promise<string> {
+  const keyCode = ALLOWED_KEYS.get(rawKey.trim().toLowerCase());
+  if (!keyCode) {
+    return `Unsupported key "${rawKey}". Allowed: Enter, Escape, Tab, ArrowDown, ArrowUp, Backspace.`;
+  }
+  wc.focus();
+  wc.sendInputEvent({ type: 'keyDown', keyCode });
+  if (keyCode === 'Return') wc.sendInputEvent({ type: 'char', keyCode: '\r' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode });
+  await waitForSettle(wc, 1500);
+  return `Pressed ${rawKey}`;
+}
+
+export async function waitForPage(
+  wc: WebContents,
+  opts: { ms?: number; text?: string }
+): Promise<string> {
+  const maxMs = Math.max(100, Math.min(5000, Number(opts.ms ?? 1500)));
+  const target = (opts.text ?? '').trim();
+
+  if (!target) {
+    await sleep(maxMs);
+    return `Waited ${maxMs} ms`;
+  }
+
+  const deadline = Date.now() + maxMs;
+  const escaped = JSON.stringify(target.toLowerCase());
+  while (Date.now() < deadline && !wc.isDestroyed()) {
+    const found = (await wc
+      .executeJavaScript(`(document.body?.innerText || '').toLowerCase().includes(${escaped})`)
+      .catch(() => false)) as boolean;
+    if (found) return `Found text "${target}"`;
+    await sleep(200);
+  }
+  return `Timed out waiting ${maxMs} ms for "${target}"`;
+}
+
+export async function scrollPage(
+  wc: WebContents,
+  direction: 'up' | 'down' | 'top' | 'bottom'
+): Promise<string> {
+  if (direction === 'top') {
+    await wc.executeJavaScript('window.scrollTo(0, 0)');
+  } else if (direction === 'bottom') {
+    await wc.executeJavaScript('window.scrollTo(0, document.body?.scrollHeight || 0)');
+  } else {
+    const deltaY = direction === 'down' ? 520 : -520;
+    await wc.executeJavaScript(`window.scrollBy(0, ${deltaY})`);
+  }
   await sleep(200);
   return `Scrolled ${direction}`;
 }

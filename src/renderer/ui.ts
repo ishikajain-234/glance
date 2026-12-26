@@ -82,6 +82,22 @@ interface HistoryEntry {
   visitedAt: number;
 }
 
+interface CliEvent {
+  time: number;
+  tool: string;
+  tabId: string;
+  summary: string;
+  status: 'done' | 'error';
+}
+
+interface CliBridgeStatus {
+  port: number | null;
+  paused: boolean;
+  totalCalls: number;
+  activeTabId: string | null;
+  recentEvents: CliEvent[];
+}
+
 interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
@@ -96,6 +112,7 @@ interface BrowserState {
   downloads: DownloadItemInfo[];
   find: FindState;
   mcpPort: number | null;
+  cli: CliBridgeStatus;
   resources: ResourceSummary;
   agents: {
     runs: AgentRunState[];
@@ -140,6 +157,7 @@ interface GlanceBridge {
   agentResume(runId?: string): Promise<void>;
   agentStop(runId?: string): Promise<void>;
   agentApprove(allowed: boolean, runId?: string): Promise<void>;
+  setCliPaused(paused: boolean): Promise<void>;
   getState(): Promise<BrowserState>;
   onStateChange(listener: (state: BrowserState) => void): () => void;
   onFocusAddressBar(listener: () => void): () => void;
@@ -190,8 +208,16 @@ const previewBtn = $<HTMLButtonElement>('preview-btn');
 const consentBox = $<HTMLDivElement>('consent-box');
 const chatMessages = $<HTMLDivElement>('chat-messages');
 const summarizeBtn = $<HTMLButtonElement>('summarize-btn');
+const takeawaysBtn = $<HTMLButtonElement>('takeaways-btn');
+const linksBtn = $<HTMLButtonElement>('links-btn');
 const chatForm = $<HTMLFormElement>('chat-form');
 const chatInput = $<HTMLTextAreaElement>('chat-input');
+
+const cliBridgeBadge = $<HTMLSpanElement>('cli-bridge-badge');
+const cliCopyMcpBtn = $<HTMLButtonElement>('cli-copy-mcp-btn');
+const cliCopyCliBtn = $<HTMLButtonElement>('cli-copy-cli-btn');
+const cliPauseBtn = $<HTMLButtonElement>('cli-pause-btn');
+const cliEventsList = $<HTMLDivElement>('cli-events-list');
 
 const agentForm = $<HTMLFormElement>('agent-form');
 const agentUrlInput = $<HTMLInputElement>('agent-url-input');
@@ -251,7 +277,8 @@ function openPane(name: string): void {
     pane.classList.toggle('hidden', pane.id !== `pane-${name}`);
   }
   if (latestState) {
-    missingKeyBanner.classList.toggle('hidden', latestState.hasApiKey || name === 'settings' || name === 'library');
+    const ready = latestState.hasApiKey || Boolean(latestState.localAiModel);
+    missingKeyBanner.classList.toggle('hidden', ready || name === 'settings' || name === 'library');
   }
 }
 
@@ -340,8 +367,21 @@ function fillAssistantBubble(bubble: HTMLDivElement, res: ResearchAnswer): void 
   }
 
   const meta = document.createElement('div');
-  meta.className = 'bubble-meta';
-  meta.textContent = `${res.model} · ${res.tokens} tokens · ${res.redactedCount} PII masked`;
+  meta.className = 'bubble-meta row-between';
+  const metaText = document.createElement('span');
+  metaText.textContent = `${res.model} · ${res.tokens} tokens · ${res.redactedCount} PII masked`;
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'copy-btn';
+  copyBtn.textContent = 'Copy';
+  copyBtn.addEventListener('click', () => {
+    void navigator.clipboard.writeText(res.answer);
+    copyBtn.textContent = 'Copied';
+    setTimeout(() => {
+      copyBtn.textContent = 'Copy';
+    }, 1200);
+  });
+  meta.append(metaText, copyBtn);
   bubble.appendChild(meta);
 
   renderMarkdownInto(bubble, res.answer);
@@ -535,7 +575,27 @@ function render(state: BrowserState): void {
   aiBtnLabel.textContent = aiReady ? 'Ask AI' : 'Setup AI';
   missingKeyBanner.classList.toggle('hidden', aiReady || activePane === 'settings' || activePane === 'library');
 
-  // Agent pane
+  // Agent & CLI pane
+  const cli = state.cli;
+  cliBridgeBadge.textContent = cli.paused
+    ? 'CLI Bridge: Paused'
+    : cli.port
+      ? `CLI Bridge :${cli.port} (${cli.totalCalls} calls)`
+      : 'CLI Bridge: Starting';
+  cliPauseBtn.textContent = cli.paused ? 'Resume CLI' : 'Pause CLI';
+  cliEventsList.replaceChildren();
+  if (cli.recentEvents.length === 0) {
+    cliEventsList.textContent = 'Waiting for Claude Code, Gemini CLI, or glance-cli…';
+  } else {
+    for (const ev of cli.recentEvents.slice(0, 6)) {
+      const row = document.createElement('div');
+      row.className = ev.status === 'error' ? 'cli-event err' : 'cli-event';
+      const t = new Date(ev.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      row.textContent = `${t} · ${ev.tool} (${ev.tabId}) — ${ev.summary}`;
+      cliEventsList.appendChild(row);
+    }
+  }
+
   agentRunsList.replaceChildren();
   for (const r of state.agents.runs) {
     const chip = document.createElement('button');
@@ -745,6 +805,35 @@ async function runChatQuery(question: string | null): Promise<void> {
 }
 
 summarizeBtn.addEventListener('click', () => void runChatQuery(null));
+takeawaysBtn.addEventListener('click', () =>
+  void runChatQuery('List the 5 most important key takeaways cleanly with bullet points.')
+);
+linksBtn.addEventListener('click', () =>
+  void runChatQuery('Extract all key facts, figures, dates, and main links from this page.')
+);
+
+function flashCopied(btn: HTMLButtonElement, label: string, orig: string): void {
+  btn.textContent = label;
+  setTimeout(() => {
+    btn.textContent = orig;
+  }, 1400);
+}
+
+cliCopyMcpBtn.addEventListener('click', () => {
+  void navigator.clipboard.writeText(
+    'claude mcp add glance -- node /Users/ishikajain/Projects/glance/dist/src/mcp/server.js'
+  );
+  flashCopied(cliCopyMcpBtn, 'Copied!', 'Copy MCP');
+});
+cliCopyCliBtn.addEventListener('click', () => {
+  void navigator.clipboard.writeText(
+    'node /Users/ishikajain/Projects/glance/dist/src/cli/glance-cli.js'
+  );
+  flashCopied(cliCopyCliBtn, 'Copied!', 'Copy CLI');
+});
+cliPauseBtn.addEventListener('click', () => {
+  void window.glance.setCliPaused(!latestState?.cli.paused);
+});
 chatForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const q = chatInput.value.trim();

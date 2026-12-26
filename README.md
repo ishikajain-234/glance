@@ -18,11 +18,11 @@ Glance combines a clean, distraction-free browsing experience with built-in trac
    - PII redaction (`[EMAIL]`, `[PHONE]`, Luhn `[CARD]`), Consent Preview before sending, `store: false`, and macOS Keychain API key encryption (`safeStorage`).
 3. **Resource Management**
    - Automatic idle tab sleeping (`wc.close()`), measuring real RAM freed via `app.getAppMetrics()`.
-4. **Zero-Key Local AI, Multi-Tab Research, Concurrent Agents & MCP Bridge**
-   - **Zero-key local AI via Ollama (`127.0.0.1:11434`)** by default (auto-detecting local chat/tool models like `llama3.2` and `qwen2.5-coder`), plus offline extractive page summaries and optional Gemini API key support with `429`/`503` failover.
-   - Conversational **Chat** with safe Markdown rendering, multi-tab comparison, and clickable `[n]` citations.
-   - **Concurrent AI Agents** in isolated `agent-<id>` tabs (`click`, `type`, `select`, `scroll`, `open_url`, `back`, `ask_human`, `done`), snapshot diffs, prompt-injection scan, risky-action **Allow / Deny** gates, Pause/Resume/Stop, and deterministic `"open gmail"` quick-nav.
-   - Authenticated `127.0.0.1` localhost bridge + zero-dependency stdio MCP server (`dist/src/mcp/server.js`).
+4. **Zero-Key Local AI, Multi-Tab Research & CLI-Agent-First Architecture**
+   - **Zero-key local AI via Ollama (`127.0.0.1:11434`)** by default (multi-turn memory, `qwen2.5-coder` / `llama3.2` tool calling + JSON text fallback), offline extractive page summaries, and optional Gemini API key failover (`429`/`503` + `:generateContent`).
+   - Conversational **Chat** with quick prompt chips, one-click **Copy**, Markdown rendering, multi-tab comparison, and clickable `[n]` citations.
+   - **Concurrent AI Agents** in isolated `agent-<id>` tabs (`click`, `type`, `select`, `press_key`, `wait`, `scroll`, `open_url`, `back`, `ask_human`, `done`), snapshot diffs, prompt-injection scan, risky-action **Allow / Deny**, Pause/Resume/Stop, and `"open ..."` / `"search for ..."` quick-nav.
+   - **CLI-Agent-First Bridge:** Authenticated `127.0.0.1` bridge + **15-tool MCP server** (`glance-mcp`) + zero-dependency shell CLI (`glance-cli` with multi-tab isolation, `extract` Markdown, `console` logs, `screenshot` PNGs, and UI **Pause CLI** kill-switch + live activity feed).
 
 ---
 
@@ -36,9 +36,16 @@ npm test
 npm start
 ```
 
-### Connecting Claude Code via MCP (while Glance is running)
+### Using Glance with AI CLI Agents (while Glance is running)
 ```bash
+# 1) MCP stdio integration (Claude Code / Gemini CLI / Codex)
 claude mcp add glance -- node /Users/ishikajain/Projects/glance/dist/src/mcp/server.js
+
+# 2) Direct terminal CLI for shell-based agents
+node /Users/ishikajain/Projects/glance/dist/src/cli/glance-cli.js new https://news.ycombinator.com
+node /Users/ishikajain/Projects/glance/dist/src/cli/glance-cli.js extract
+node /Users/ishikajain/Projects/glance/dist/src/cli/glance-cli.js console
+node /Users/ishikajain/Projects/glance/dist/src/cli/glance-cli.js screenshot page.png
 ```
 
 ## Documentation
