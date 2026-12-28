@@ -1,10 +1,10 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
-import { AiProviderMode, TabMode } from '../shared/types';
+import { AiProviderMode, SeoReport, TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
-import { detectOllamaModel, verifyApiKey } from './ai';
+import { detectOllamaModel, runGeminiTurn, verifyApiKey } from './ai';
 import { LibraryStore } from './library';
 import { McpBridgeServer } from './mcp-bridge';
 import { PrivacyShield } from './privacy';
@@ -14,15 +14,19 @@ import {
   assertTrustedIpc,
   enableGlobalSecurity,
   hardenSession,
+  installCertificateGuard,
   installWebContentsGuards,
   shellPreferences,
 } from './security';
+import { analyzePageSeo, suggestSeoImprovements } from './seo';
 import { SettingsStore } from './settings';
 import { buildLocalSuggestions, fetchSearchCompletions, type OmnibarSuggestion } from './suggest';
 import { TabManager } from './tabs';
+import { parseVoiceCommand, VoiceController } from './voice';
 
 const TOP_CHROME_HEIGHT = 86; // 40px tab strip + 46px omnibar
 const FIND_BAR_HEIGHT = 40;   // shown only when Cmd+F Find bar is open
+const CAPTION_BAR_HEIGHT = 44; // shown at bottom when Live Captions are active
 const PANEL_WIDTH = 380;      // collapsible right AI drawer
 const FRAME_GAP = 8;          // clean outer inset around rounded web viewport
 
@@ -48,8 +52,10 @@ let shield: PrivacyShield | null = null;
 let resources: ResourceMonitor | null = null;
 let agent: AgentController | null = null;
 let mcpBridge: McpBridgeServer | null = null;
+let voice: VoiceController | null = null;
 let panelOpen = false;
 let findOpen = false;
+let captionsOpen = false;
 let currentSuggestions: OmnibarSuggestion[] = [];
 let selectedSuggestIndex = -1;
 let suggestSeq = 0;
@@ -73,12 +79,13 @@ function getContentRect(): Electron.Rectangle {
   if (!mainWindow) return { x: FRAME_GAP, y: TOP_CHROME_HEIGHT, width: 1264, height: 740 };
   const { width, height } = mainWindow.getContentBounds();
   const top = TOP_CHROME_HEIGHT + (findOpen ? FIND_BAR_HEIGHT : 0);
+  const bottom = FRAME_GAP + (captionsOpen ? CAPTION_BAR_HEIGHT : 0);
   const right = panelOpen ? PANEL_WIDTH + FRAME_GAP : FRAME_GAP;
   return {
     x: FRAME_GAP,
     y: top,
     width: Math.max(300, width - FRAME_GAP - right),
-    height: Math.max(160, height - top - FRAME_GAP),
+    height: Math.max(160, height - top - bottom),
   };
 }
 
@@ -232,6 +239,11 @@ function registerIpc(): void {
     shield.toggleSiteAllowed(active.wc.getURL());
     settings?.update({ allowedSites: shield.getAllowedSites() });
     pushState();
+  });
+
+  ipcMain.handle('privacy:clear-site-data', async (event) => {
+    assertTrustedIpc(event, shellUrl);
+    return (await tabManager?.clearActiveSiteData()) ?? '';
   });
 
   ipcMain.handle('library:toggle-bookmark', (event) => {
@@ -499,6 +511,160 @@ function registerIpc(): void {
     mcpBridge?.setPaused(Boolean(paused));
   });
 
+  ipcMain.handle('seo:analyze', async (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const active = tabManager?.getActiveWebContents();
+    if (!active) throw new Error('No active tab');
+    return analyzePageSeo(active.wc);
+  });
+
+  ipcMain.handle('seo:suggest', async (event, report: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    return suggestSeoImprovements(
+      report as SeoReport,
+      settings?.getApiKey() ?? '',
+      settings?.getAll().aiProvider ?? 'local'
+    );
+  });
+
+  ipcMain.handle('voice:run', async (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const transcript = typeof obj.transcript === 'string' ? obj.transcript.trim() : '';
+    const speakReply = obj.speak !== false;
+    if (!transcript) throw new Error('Say or type a voice command.');
+
+    const intent = parseVoiceCommand(transcript, settings?.getAll().searchEngine ?? 'google');
+    let reply = '';
+    let openPaneName: string | undefined;
+
+    switch (intent.kind) {
+      case 'stop_speaking':
+        voice?.stopSpeaking();
+        reply = 'Stopped speaking.';
+        break;
+      case 'new_tab':
+        tabManager?.create(undefined, intent.mode);
+        focusOmnibar();
+        reply = `Opened a new ${intent.mode} tab.`;
+        break;
+      case 'close_tab': {
+        const id = tabManager?.getActiveTabId();
+        if (id) tabManager?.close(id);
+        reply = 'Closed current tab.';
+        break;
+      }
+      case 'nav_back':
+        tabManager?.back();
+        reply = 'Navigated back.';
+        break;
+      case 'nav_forward':
+        tabManager?.forward();
+        reply = 'Navigated forward.';
+        break;
+      case 'reload':
+        tabManager?.reload();
+        reply = 'Reloaded tab.';
+        break;
+      case 'scroll': {
+        const active = tabManager?.getActiveWebContents();
+        if (active) {
+          await active.wc.executeJavaScript(`window.scrollBy(0, ${intent.direction === 'down' ? 520 : -520})`);
+        }
+        reply = `Scrolled ${intent.direction}.`;
+        break;
+      }
+      case 'seo':
+        openPaneName = 'seo';
+        reply = 'Opened SEO audit pane.';
+        break;
+      case 'captions':
+        captionsOpen = intent.enabled;
+        voice?.setCaptionsEnabled(intent.enabled, () => tabManager?.getActiveWebContents()?.wc ?? null);
+        layout();
+        reply = intent.enabled ? 'Live captions enabled.' : 'Live captions disabled.';
+        break;
+      case 'open':
+        tabManager?.navigate(intent.url);
+        reply = `Opening ${intent.url}.`;
+        break;
+      case 'summarize': {
+        const active = tabManager?.getActiveWebContents();
+        if (!active) throw new Error('No active tab');
+        const ans = await askOrSummarizePage({
+          wc: active.wc,
+          tabId: active.tabId,
+          apiKey: settings?.getApiKey() ?? '',
+          provider: settings?.getAll().aiProvider ?? 'local',
+          question: null,
+        });
+        reply = ans.answer;
+        break;
+      }
+      case 'agent': {
+        agent?.start(intent.goal);
+        openPaneName = 'agent';
+        reply = `Started isolated agent for: ${intent.goal}.`;
+        break;
+      }
+      case 'ask': {
+        const active = tabManager?.getActiveWebContents();
+        if (!active) throw new Error('No active tab');
+        const ans = await askOrSummarizePage({
+          wc: active.wc,
+          tabId: active.tabId,
+          apiKey: settings?.getApiKey() ?? '',
+          provider: settings?.getAll().aiProvider ?? 'local',
+          question: intent.question,
+        });
+        reply = ans.answer;
+        break;
+      }
+    }
+
+    voice?.setLastResponse(reply);
+    if (speakReply && intent.kind !== 'stop_speaking') voice?.speak(reply);
+    return { reply, openPane: openPaneName };
+  });
+
+  ipcMain.handle('voice:speak', (event, text: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof text === 'string' && text.trim()) voice?.speak(text);
+  });
+
+  ipcMain.handle('voice:stop', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    voice?.stopSpeaking();
+  });
+
+  ipcMain.handle('voice:transcribe', async (event, wavBytes: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (!(wavBytes instanceof Uint8Array)) throw new Error('Expected WAV byte array');
+    return (await voice?.transcribeWavLocal(wavBytes)) ?? '';
+  });
+
+  ipcMain.handle('voice:set-captions', (event, enabled: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    captionsOpen = Boolean(enabled);
+    voice?.setCaptionsEnabled(captionsOpen, () => tabManager?.getActiveWebContents()?.wc ?? null);
+    layout();
+  });
+
+  ipcMain.handle('voice:summarize-captions', async (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const transcript = voice?.getCaptionTranscript() ?? '';
+    if (!transcript.trim()) throw new Error('No captions captured yet.');
+    const res = await runGeminiTurn({
+      apiKey: settings?.getApiKey() ?? '',
+      provider: settings?.getAll().aiProvider ?? 'local',
+      task: 'summarize',
+      systemInstruction: 'Summarize these live video captions in 3-5 clear bullet points.',
+      input: transcript,
+      maxOutputTokens: 500,
+    });
+    return res.text;
+  });
+
   ipcMain.handle('tabs:state', (event) => {
     assertTrustedIpc(event, shellUrl);
     return tabManager!.getState();
@@ -590,14 +756,18 @@ async function createBrowserWindow(): Promise<void> {
 
   shield = new PrivacyShield(
     trackersPath,
-    (wcId) => {
-      tabManager?.incrementBlockedCount(wcId);
+    (wcId, host) => {
+      tabManager?.incrementBlockedCount(wcId, host);
     },
     saved.allowedSites
   );
   shield.setEnabled(saved.shieldEnabled);
 
   hardenSession(session.defaultSession, true, appName);
+
+  installCertificateGuard(app, (wcId, _url, error) => {
+    tabManager?.recordCertError(wcId, error);
+  });
 
   installWebContentsGuards(
     app,
@@ -606,6 +776,9 @@ async function createBrowserWindow(): Promise<void> {
     (popupUrl, sourceWcId) => {
       const { mode } = tabManager?.findTabByWebContentsId(sourceWcId) ?? { mode: 'normal' as TabMode };
       tabManager?.create(popupUrl, mode);
+    },
+    (sourceWcId) => {
+      tabManager?.recordPopupBlocked(sourceWcId);
     }
   );
 
@@ -641,6 +814,8 @@ async function createBrowserWindow(): Promise<void> {
     (url, title) => library?.recordVisit(url, title),
     focusOmnibar
   );
+
+  voice = new VoiceController(pushState);
 
   resources = new ResourceMonitor(
     saved.sleepMinutes,
@@ -705,6 +880,13 @@ async function createBrowserWindow(): Promise<void> {
         activeTabId: null,
         recentEvents: [],
       },
+      voice: voice?.getStatus() ?? {
+        isSpeaking: false,
+        whisperAvailable: false,
+        captionsOn: false,
+        lastCaption: '',
+        lastResponse: '',
+      },
     };
   });
 
@@ -725,6 +907,7 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   agent?.stopAll();
+  voice?.stopAll();
   resources?.stop();
   mcpBridge?.stop();
   if (process.platform !== 'darwin') app.quit();

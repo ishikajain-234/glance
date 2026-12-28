@@ -13,16 +13,19 @@ Glance combines a clean, distraction-free browsing experience with built-in trac
    - Multi-tab browsing, Private tabs (`private-<id>` RAM-only), Reopen Closed Tab (`Cmd+Shift+T`), Find in Page (`Cmd+F` with match count), Downloads (`~/Downloads` + Show in Finder), right-click Context Menu (Back, Forward, Reload, Open Link in New Tab, Copy/Paste, Inspect Element), Zoom (`Cmd+=`/`-`/`0`), DevTools (`Cmd+Opt+I`).
    - Selectable search engine (`Brave`, `DuckDuckGo`, `Google`) with `session.preconnect` socket warming and load timing.
 2. **Privacy & Security**
-   - Network-level third-party tracker blocker (`webRequest.onBeforeRequest` + `data/trackers.txt`) with inline Omnibar Shield counter, global toggle, and per-site override.
-   - Global `app.enableSandbox()`, zero preload and zero Node access on web tabs, strict shell CSP, deny-by-default permissions, navigation/popup guards, IPC sender validation.
-   - PII redaction (`[EMAIL]`, `[PHONE]`, Luhn `[CARD]`), Consent Preview before sending, `store: false`, and macOS Keychain API key encryption (`safeStorage`).
+   - Network-level third-party tracker blocker (`webRequest.onBeforeRequest` + `data/trackers.txt`) showing per-tab blocked domains, inline Omnibar Shield counter, global toggle, and per-site override + 1-click **Clear Site Data**.
+   - Strict `certificate-error` TLS validation (never bypasses invalid certs), `HTTPS`/`HTTP` Omnibar indicator, intrusive pop-up burst limiter & counter, risky executable download warning (`.dmg`/`.pkg`/`.sh`/`.exe`), and deny-by-default permissions with per-tab blocked permission tracking.
+   - Global `app.enableSandbox()`, zero preload and zero Node access on web tabs, strict shell CSP, navigation guards, IPC sender validation, PII redaction, Consent Preview, and macOS Keychain encryption (`safeStorage`).
 3. **Resource Management**
    - Automatic idle tab sleeping (`wc.close()`), measuring real RAM freed via `app.getAppMetrics()`.
 4. **Zero-Key Local AI, Multi-Tab Research & CLI-Agent-First Architecture**
    - **Zero-key local AI via Ollama (`127.0.0.1:11434`)** by default (multi-turn memory, `qwen2.5-coder` / `llama3.2` tool calling + JSON text fallback), offline extractive page summaries, and optional Gemini API key failover (`429`/`503` + `:generateContent`).
    - Conversational **Chat** with quick prompt chips, one-click **Copy**, Markdown rendering, multi-tab comparison, and clickable `[n]` citations.
    - **Concurrent AI Agents** in isolated `agent-<id>` tabs (`click`, `type`, `select`, `press_key`, `wait`, `scroll`, `open_url`, `back`, `ask_human`, `done`), snapshot diffs, prompt-injection scan, risky-action **Allow / Deny**, Pause/Resume/Stop, and `"open ..."` / `"search for ..."` quick-nav.
-   - **CLI-Agent-First Bridge:** Authenticated `127.0.0.1` bridge + **15-tool MCP server** (`glance-mcp`) + zero-dependency shell CLI (`glance-cli` with multi-tab isolation, `extract` Markdown, `console` logs, `screenshot` PNGs, and UI **Pause CLI** kill-switch + live activity feed).
+   - **CLI-Agent-First Bridge:** Authenticated `127.0.0.1` bridge + **16-tool MCP server** (`glance-mcp`) + zero-dependency shell CLI (`glance-cli` with multi-tab isolation, `extract` Markdown, `console`, `seo`, `screenshot` PNGs, and UI **Pause CLI** kill-switch + live activity feed).
+5. **On-Page SEO Inspector & Zero-Key Voice Agent + Live Captions**
+   - **SEO Audit ([seo.ts](file:///Users/ishikajain/Projects/glance/src/main/seo.ts)):** `0–100` scoring across `<title>`, `<meta description>`, canonical, H1/H2/H3 structure, image `alt` coverage, viewport/lang, OpenGraph/Twitter tags, JSON-LD schema, and local Ollama AI SEO fix suggestions — also available via `glance-cli seo` and `browser_seo` MCP tool.
+   - **Zero-Key Voice Agent & Live Captions ([voice.ts](file:///Users/ishikajain/Projects/glance/src/main/voice.ts)):** Offline macOS `/usr/bin/say` TTS, zero-token voice browser command router, local WebAudio RMS mic meter + optional offline `whisper-cli` transcription, and real-time `CC` live captions extracted directly from HTML5 `<video>` / YouTube subtitles with 1-click Ollama summarization.
 
 ---
 

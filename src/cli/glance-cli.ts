@@ -90,6 +90,7 @@ function printUsage(): void {
       '  scroll <up|down|top|bottom> Scroll page',
       '  back                        Go back',
       '  console                     Print recent browser console logs',
+      '  seo                         Audit on-page SEO (score, meta, H1, alt, schema)',
       '  screenshot [file.png]       Capture PNG screenshot',
       '',
     ].join('\n')
@@ -142,6 +143,7 @@ async function run(): Promise<void> {
     scroll: { name: 'scroll', args: { direction: parsed.positionals[0] ?? 'down', tabId: parsed.tabId } },
     back: { name: 'back', args: { tabId: parsed.tabId } },
     console: { name: 'console', args: { tabId: parsed.tabId } },
+    seo: { name: 'seo', args: { tabId: parsed.tabId } },
     screenshot: { name: 'screenshot', args: { tabId: parsed.tabId } },
   };
 

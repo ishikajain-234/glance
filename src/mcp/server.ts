@@ -147,6 +147,11 @@ const TOOLS = [
     description: 'Capture a PNG screenshot of the agent tab for visual debugging.',
     inputSchema: { type: 'object', properties: { ...TAB_ID_PROP } },
   },
+  {
+    name: 'browser_seo',
+    description: 'Run an instant zero-key technical SEO audit (score 0-100, meta, headings, alt tags, JSON-LD) on the active agent tab.',
+    inputSchema: { type: 'object', properties: { ...TAB_ID_PROP } },
+  },
 ];
 
 const TOOL_MAP: Record<string, string> = {
@@ -165,6 +170,7 @@ const TOOL_MAP: Record<string, string> = {
   browser_back: 'back',
   browser_console: 'console',
   browser_screenshot: 'screenshot',
+  browser_seo: 'seo',
 };
 
 interface RpcRequest {

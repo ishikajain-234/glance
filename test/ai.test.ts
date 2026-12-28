@@ -13,6 +13,8 @@ import {
   selectModelForTask,
 } from '../src/main/ai';
 import { extractiveSummary, questionNeedsPageContext } from '../src/main/research';
+import { evaluateSeoReport } from '../src/main/seo';
+import { parseVoiceCommand, stripMarkdownForSpeech } from '../src/main/voice';
 import { diffSnapshots, extractReadableContent, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
 import { passesLuhn, redactPii } from '../src/main/redact';
 import { isRiskyAction } from '../src/main/risk';
@@ -219,4 +221,67 @@ test('Ollama zero-key helpers select chat models and parse tool calls', () => {
     hiddenTextSamples: [],
   });
   assert.equal(readable.includes('[Guide](https://example.com/guide)'), true);
+});
+
+test('SEO evaluator scores page metadata cleanly and flags missing tags', () => {
+  const good = evaluateSeoReport({
+    url: 'https://example.com',
+    title: 'Glance Browser — Privacy-First AI & CLI Browser',
+    description: 'Glance is an independent Electron and Chromium browser built for privacy, speed, local Ollama AI, and CLI agents.',
+    canonical: 'https://example.com',
+    robots: 'index, follow',
+    viewport: 'width=device-width, initial-scale=1',
+    lang: 'en',
+    ogTitle: 'Glance Browser',
+    ogDescription: 'Privacy-first AI browser',
+    ogImage: 'https://example.com/og.png',
+    twitterCard: 'summary_large_image',
+    h1Texts: ['Glance Browser'],
+    h2Count: 4,
+    h3Count: 6,
+    totalImages: 2,
+    missingAltImages: 0,
+    internalLinks: 8,
+    externalLinks: 2,
+    wordCount: 420,
+    structuredDataTypes: ['SoftwareApplication'],
+  });
+  assert.equal(good.score, 100);
+
+  const weak = evaluateSeoReport({
+    url: 'https://example.com/weak',
+    title: 'Hi',
+    description: '',
+    canonical: '',
+    robots: 'noindex',
+    viewport: '',
+    lang: '',
+    ogTitle: '',
+    ogDescription: '',
+    ogImage: '',
+    twitterCard: '',
+    h1Texts: [],
+    h2Count: 0,
+    h3Count: 0,
+    totalImages: 3,
+    missingAltImages: 2,
+    internalLinks: 0,
+    externalLinks: 0,
+    wordCount: 30,
+    structuredDataTypes: [],
+  });
+  assert.equal(weak.score < 30, true);
+  assert.equal(weak.checks.some((c) => c.status === 'fail'), true);
+});
+
+test('Voice zero-token command router and markdown stripper work offline', () => {
+  assert.deepEqual(parseVoiceCommand('new private tab'), { kind: 'new_tab', mode: 'private' });
+  assert.deepEqual(parseVoiceCommand('check seo'), { kind: 'seo' });
+  assert.deepEqual(parseVoiceCommand('open youtube'), { kind: 'open', url: 'https://www.youtube.com' });
+  assert.deepEqual(parseVoiceCommand('search for espresso machine', 'google'), {
+    kind: 'open',
+    url: 'https://www.google.com/search?q=espresso%20machine',
+  });
+  assert.deepEqual(parseVoiceCommand('what is recursion?'), { kind: 'ask', question: 'what is recursion?' });
+  assert.equal(stripMarkdownForSpeech('**Hello** `world` [link](https://a.com)'), 'Hello world link');
 });

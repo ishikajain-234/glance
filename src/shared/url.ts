@@ -69,3 +69,24 @@ export function toUrl(input: string, engine: SearchEngine = 'brave'): string {
 
   return `${searchBase}${encodeURIComponent(trimmed)}`;
 }
+
+/**
+ * Classifies a tab URL for Omnibar connection security indicators.
+ */
+export function inspectUrlSecurity(rawUrl: string): 'https' | 'http' | 'internal' {
+  if (!rawUrl || rawUrl.startsWith('file:')) return 'internal';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:') return 'https';
+    if (parsed.protocol === 'http:') return 'http';
+    return 'internal';
+  } catch {
+    return 'internal';
+  }
+}
+
+const RISKY_DOWNLOAD_EXT = /\.(dmg|pkg|app|sh|command|exe|bat|cmd|msi|scr|vbs|jar)$/i;
+
+export function isRiskyDownloadFilename(filename: string): boolean {
+  return RISKY_DOWNLOAD_EXT.test(filename.trim());
+}

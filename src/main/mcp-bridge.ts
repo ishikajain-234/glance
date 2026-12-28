@@ -22,6 +22,7 @@ import {
   scanForInjection,
 } from './page-reader';
 import { redactPii } from './redact';
+import { analyzePageSeo, formatSeoMarkdown } from './seo';
 
 export interface BridgeTarget {
   ensureAgentTab: (url?: string) => { tabId: string; wc: WebContents };
@@ -248,6 +249,13 @@ export class McpBridgeServer {
         tabId: target.tabId,
         text: logs.length > 0 ? logs.join('\n') : '(no console messages recorded in this tab)',
         summary: `Read ${logs.length} console logs`,
+      };
+    } else if (name === 'seo') {
+      const report = await analyzePageSeo(wc);
+      return {
+        tabId: target.tabId,
+        text: formatSeoMarkdown(report),
+        summary: `SEO score ${report.score}/100`,
       };
     } else if (name === 'screenshot') {
       const image = await wc.capturePage();

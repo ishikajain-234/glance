@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AiProviderMode, BrowserState, ConsentPreview, ResearchAnswer, TabMode } from '../shared/types';
+import type { AiProviderMode, BrowserState, ConsentPreview, ResearchAnswer, SeoReport, TabMode } from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
 contextBridge.exposeInMainWorld('glance', {
@@ -20,6 +20,19 @@ contextBridge.exposeInMainWorld('glance', {
   showInFinder: (savePath: string): Promise<void> => ipcRenderer.invoke('downloads:show', savePath),
   toggleShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-shield'),
   toggleSiteShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-site'),
+  clearSiteData: (): Promise<string> => ipcRenderer.invoke('privacy:clear-site-data'),
+  analyzeSeo: (): Promise<SeoReport> => ipcRenderer.invoke('seo:analyze'),
+  suggestSeo: (report: SeoReport): Promise<{ model: string; text: string }> =>
+    ipcRenderer.invoke('seo:suggest', report),
+  voiceCommand: (transcript: string, speak = true): Promise<{ reply: string; openPane?: string }> =>
+    ipcRenderer.invoke('voice:run', { transcript, speak }),
+  voiceSpeak: (text: string): Promise<void> => ipcRenderer.invoke('voice:speak', text),
+  voiceStop: (): Promise<void> => ipcRenderer.invoke('voice:stop'),
+  voiceTranscribeWav: (wavBytes: Uint8Array): Promise<string> =>
+    ipcRenderer.invoke('voice:transcribe', wavBytes),
+  setCaptionsEnabled: (enabled: boolean): Promise<void> =>
+    ipcRenderer.invoke('voice:set-captions', enabled),
+  summarizeCaptions: (): Promise<string> => ipcRenderer.invoke('voice:summarize-captions'),
   toggleBookmark: (): Promise<void> => ipcRenderer.invoke('library:toggle-bookmark'),
   clearHistory: (): Promise<void> => ipcRenderer.invoke('library:clear-history'),
   setSleepMinutes: (minutes: number): Promise<void> =>

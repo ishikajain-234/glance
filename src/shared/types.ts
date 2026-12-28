@@ -18,6 +18,11 @@ export interface TabInfo {
   isLoading: boolean;
   isSleeping: boolean;
   blockedCount: number;
+  blockedDomains: string[];
+  popupsBlocked: number;
+  permissionsBlocked: string[];
+  securityState: 'https' | 'http' | 'internal';
+  certError: string | null;
   loadMs: number | null;
 }
 
@@ -35,6 +40,45 @@ export interface DownloadItemInfo {
   receivedBytes: number;
   totalBytes: number;
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+  isRisky?: boolean;
+}
+
+export interface SeoCheckItem {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface SeoReport {
+  url: string;
+  score: number;
+  title: string;
+  description: string;
+  canonical: string;
+  robots: string;
+  h1Count: number;
+  h2Count: number;
+  h3Count: number;
+  totalImages: number;
+  missingAltImages: number;
+  internalLinks: number;
+  externalLinks: number;
+  wordCount: number;
+  hasViewport: boolean;
+  lang: string;
+  ogComplete: boolean;
+  hasTwitterCard: boolean;
+  structuredDataTypes: string[];
+  checks: SeoCheckItem[];
+}
+
+export interface VoiceStatus {
+  isSpeaking: boolean;
+  whisperAvailable: boolean;
+  captionsOn: boolean;
+  lastCaption: string;
+  lastResponse: string;
 }
 
 export interface FindState {
@@ -135,6 +179,7 @@ export interface BrowserState {
   find: FindState;
   mcpPort: number | null;
   cli: CliBridgeStatus;
+  voice: VoiceStatus;
   resources: ResourceSummary;
   agents: AgentDashboardState;
 }

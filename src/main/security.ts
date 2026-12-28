@@ -95,10 +95,23 @@ export function assertTrustedIpc(
 }
 
 /**
- * Applies deny-by-default permissions, clean User-Agent (for logins), and shell CSP.
+ * Applies deny-by-default permissions to web tabs (only Glance shell receives mic),
+ * clean User-Agent (for logins), and shell CSP.
  */
-export function hardenSession(ses: Session, isShellSession: boolean, appName = 'glance'): void {
-  ses.setPermissionRequestHandler((_wc, _permission, callback) => {
+export function hardenSession(
+  ses: Session,
+  isShellSession: boolean,
+  appName = 'glance',
+  onPermissionBlocked?: (webContentsId: number, permission: string) => void
+): void {
+  ses.setPermissionRequestHandler((wc, permission, callback) => {
+    if (isShellSession && permission === 'media') {
+      callback(true);
+      return;
+    }
+    if (!isShellSession && wc) {
+      onPermissionBlocked?.(wc.id, permission);
+    }
     callback(false);
   });
 
@@ -118,14 +131,33 @@ export function hardenSession(ses: Session, isShellSession: boolean, appName = '
 }
 
 /**
+ * Enforces strict TLS certificate validation — never bypasses invalid certificates.
+ */
+export function installCertificateGuard(
+  app: App,
+  onCertError?: (webContentsId: number, url: string, error: string) => void
+): void {
+  app.on('certificate-error', (event, wc, url, error, _cert, callback) => {
+    event.preventDefault();
+    callback(false);
+    if (wc && !wc.isDestroyed()) {
+      onCertError?.(wc.id, url, error);
+    }
+  });
+}
+
+/**
  * Attaches global navigation and popup guards to every WebContents created by Electron.
  */
 export function installWebContentsGuards(
   app: App,
   shellUrls: string | string[],
   getPartitionForWebContents: (webContentsId: number) => string,
-  onNewTabUrl: (url: string, sourceWebContentsId: number) => void
+  onNewTabUrl: (url: string, sourceWebContentsId: number) => void,
+  onPopupBlocked?: (sourceWebContentsId: number, blockedUrl: string) => void
 ): void {
+  const popupBurst = new Map<number, number[]>();
+
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-attach-webview', (event) => {
       event.preventDefault();
@@ -144,12 +176,26 @@ export function installWebContentsGuards(
 
       if (targetUrl !== 'about:blank' && !isSafeWebUrl(targetUrl)) {
         event.preventDefault();
+        onPopupBlocked?.(contents.id, targetUrl);
       }
     });
 
     contents.setWindowOpenHandler(({ url, features }) => {
       const isAllowedTarget = url === 'about:blank' || isSafeWebUrl(url);
-      if (!isAllowedTarget) return { action: 'deny' };
+      if (!isAllowedTarget) {
+        onPopupBlocked?.(contents.id, url);
+        return { action: 'deny' };
+      }
+
+      // Rate-limit unsolicited popup floods (>2 popups within 2s from the same tab)
+      const now = Date.now();
+      const recent = (popupBurst.get(contents.id) ?? []).filter((t) => now - t < 2000);
+      if (recent.length >= 2) {
+        onPopupBlocked?.(contents.id, url);
+        return { action: 'deny' };
+      }
+      recent.push(now);
+      popupBurst.set(contents.id, recent);
 
       const wantsPopupWindow = /\b(width|height)=/i.test(features) || url === 'about:blank';
       if (wantsPopupWindow) {

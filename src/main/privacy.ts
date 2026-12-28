@@ -61,7 +61,7 @@ export class PrivacyShield {
 
   constructor(
     trackerFilePath: string,
-    private readonly onBlocked: (webContentsId: number) => void,
+    private readonly onBlocked: (webContentsId: number, blockedHost: string) => void,
     initialAllowedSites: string[] = []
   ) {
     const raw = fs.readFileSync(trackerFilePath, 'utf8');
@@ -146,7 +146,7 @@ export class PrivacyShield {
 
       if (isThirdPartyRequest(details.url, pageUrl) && isTrackerDomain(reqHost, this.trackers)) {
         this.totalBlocked += 1;
-        if (wcId > 0) this.onBlocked(wcId);
+        if (wcId > 0) this.onBlocked(wcId, reqHost.toLowerCase());
         callback({ cancel: true });
         return;
       }

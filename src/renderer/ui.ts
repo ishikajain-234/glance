@@ -1,3 +1,5 @@
+import { computeAudioRms, isSpeechRms } from './voice-vad.js';
+
 type TabMode = 'normal' | 'private' | 'agent';
 type SearchEngine = 'brave' | 'duckduckgo' | 'google';
 type AiProviderMode = 'local' | 'auto' | 'gemini';
@@ -13,6 +15,11 @@ interface TabInfo {
   isLoading: boolean;
   isSleeping: boolean;
   blockedCount: number;
+  blockedDomains: string[];
+  popupsBlocked: number;
+  permissionsBlocked: string[];
+  securityState: 'https' | 'http' | 'internal';
+  certError: string | null;
   loadMs: number | null;
 }
 
@@ -30,6 +37,36 @@ interface DownloadItemInfo {
   receivedBytes: number;
   totalBytes: number;
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+  isRisky?: boolean;
+}
+
+interface SeoCheckItem {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+interface SeoReport {
+  url: string;
+  score: number;
+  h1Count: number;
+  h2Count: number;
+  totalImages: number;
+  missingAltImages: number;
+  internalLinks: number;
+  externalLinks: number;
+  wordCount: number;
+  structuredDataTypes: string[];
+  checks: SeoCheckItem[];
+}
+
+interface VoiceStatus {
+  isSpeaking: boolean;
+  whisperAvailable: boolean;
+  captionsOn: boolean;
+  lastCaption: string;
+  lastResponse: string;
 }
 
 interface FindState {
@@ -115,6 +152,7 @@ interface BrowserState {
   find: FindState;
   mcpPort: number | null;
   cli: CliBridgeStatus;
+  voice: VoiceStatus;
   resources: ResourceSummary;
   agents: {
     runs: AgentRunState[];
@@ -137,6 +175,15 @@ interface GlanceBridge {
   showInFinder(savePath: string): Promise<void>;
   toggleShield(): Promise<void>;
   toggleSiteShield(): Promise<void>;
+  clearSiteData(): Promise<string>;
+  analyzeSeo(): Promise<SeoReport>;
+  suggestSeo(report: SeoReport): Promise<{ model: string; text: string }>;
+  voiceCommand(transcript: string, speak?: boolean): Promise<{ reply: string; openPane?: string }>;
+  voiceSpeak(text: string): Promise<void>;
+  voiceStop(): Promise<void>;
+  voiceTranscribeWav(wavBytes: Uint8Array): Promise<string>;
+  setCaptionsEnabled(enabled: boolean): Promise<void>;
+  summarizeCaptions(): Promise<string>;
   toggleBookmark(): Promise<void>;
   clearHistory(): Promise<void>;
   setSleepMinutes(minutes: number): Promise<void>;
@@ -185,11 +232,14 @@ const backBtn = $<HTMLButtonElement>('back-btn');
 const fwdBtn = $<HTMLButtonElement>('fwd-btn');
 const reloadBtn = $<HTMLButtonElement>('reload-btn');
 const urlForm = $<HTMLFormElement>('url-form');
+const omnibarModeIcon = $<HTMLSpanElement>('omnibar-mode-icon');
 const enginePill = $<HTMLButtonElement>('engine-pill');
 const urlInput = $<HTMLInputElement>('url-input');
 const shieldBtn = $<HTMLButtonElement>('shield-btn');
 const shieldCount = $<HTMLSpanElement>('shield-count');
 const bookmarkBtn = $<HTMLButtonElement>('bookmark-btn');
+const captionsBtn = $<HTMLButtonElement>('captions-btn');
+const voiceBtn = $<HTMLButtonElement>('voice-btn');
 const historyBtn = $<HTMLButtonElement>('history-btn');
 const libraryBtn = $<HTMLButtonElement>('library-btn');
 const dlDot = $<HTMLSpanElement>('dl-dot');
@@ -259,10 +309,33 @@ const keyStatus = $<HTMLDivElement>('key-status');
 const engineSelect = $<HTMLSelectElement>('engine-select');
 const globalShieldBtn = $<HTMLButtonElement>('global-shield-btn');
 const siteShieldBtn = $<HTMLButtonElement>('site-shield-btn');
+const clearSiteBtn = $<HTMLButtonElement>('clear-site-btn');
 const privacyStats = $<HTMLDivElement>('privacy-stats');
+const siteSecurityInfo = $<HTMLDivElement>('site-security-info');
 const sleepSelect = $<HTMLSelectElement>('sleep-select');
 const resourceStats = $<HTMLDivElement>('resource-stats');
 const mcpStatus = $<HTMLDivElement>('mcp-status');
+
+const seoScoreBadge = $<HTMLDivElement>('seo-score-badge');
+const seoRunBtn = $<HTMLButtonElement>('seo-run-btn');
+const seoAiBtn = $<HTMLButtonElement>('seo-ai-btn');
+const seoMetrics = $<HTMLDivElement>('seo-metrics');
+const seoChecksList = $<HTMLDivElement>('seo-checks-list');
+const seoAiAdvice = $<HTMLDivElement>('seo-ai-advice');
+
+const voiceStatusBadge = $<HTMLSpanElement>('voice-status-badge');
+const voiceStopBtn = $<HTMLButtonElement>('voice-stop-btn');
+const voiceMicBtn = $<HTMLButtonElement>('voice-mic-btn');
+const voiceSpeakCheck = $<HTMLInputElement>('voice-speak-check');
+const voiceVadFill = $<HTMLDivElement>('voice-vad-fill');
+const voiceForm = $<HTMLFormElement>('voice-form');
+const voiceInput = $<HTMLTextAreaElement>('voice-input');
+const voiceReply = $<HTMLDivElement>('voice-reply');
+
+const captionBar = $<HTMLDivElement>('caption-bar');
+const captionText = $<HTMLSpanElement>('caption-text');
+const captionSummarizeBtn = $<HTMLButtonElement>('caption-summarize-btn');
+const captionCloseBtn = $<HTMLButtonElement>('caption-close-btn');
 
 let panelOpen = false;
 let activePane = 'chat';
@@ -485,7 +558,11 @@ function renderLibrary(state: BrowserState): void {
     btn.type = 'button';
     btn.className = 'lib-item';
     const mb = (dl.receivedBytes / (1024 * 1024)).toFixed(1);
-    btn.textContent = dl.state === 'completed' ? `${dl.filename} — Show in Finder` : `${dl.filename} (${mb} MB)`;
+    const riskTag = dl.isRisky ? ' [Executable — Verify]' : '';
+    btn.textContent =
+      dl.state === 'completed'
+        ? `${dl.filename}${riskTag} — Show in Finder`
+        : `${dl.filename}${riskTag} (${mb} MB)`;
     btn.addEventListener('click', () => void window.glance.showInFinder(dl.savePath));
     downloadsList.appendChild(btn);
   }
@@ -554,6 +631,30 @@ function render(state: BrowserState): void {
 
   const isBookmarked = Boolean(active?.url && state.bookmarks.some((b) => b.url === active.url));
   bookmarkBtn.classList.toggle('active', isBookmarked);
+
+  const sec = active?.securityState ?? 'internal';
+  omnibarModeIcon.classList.toggle('https', sec === 'https');
+  omnibarModeIcon.classList.toggle('http', sec === 'http');
+  omnibarModeIcon.title =
+    sec === 'https'
+      ? 'HTTPS encrypted (TLS verified)'
+      : sec === 'http'
+        ? 'Not secure (unencrypted HTTP)'
+        : 'Internal Glance page';
+
+  captionsBtn.classList.toggle('active', state.voice.captionsOn);
+  captionBar.classList.toggle('hidden', !state.voice.captionsOn);
+  if (state.voice.lastCaption) captionText.textContent = state.voice.lastCaption;
+  voiceStatusBadge.textContent = state.voice.isSpeaking
+    ? 'Speaking aloud (offline macOS voice)…'
+    : state.voice.whisperAvailable
+      ? 'Voice ready (offline whisper + macOS say)'
+      : 'Voice ready (macOS Dictation / text + say TTS)';
+  if (state.voice.lastResponse) {
+    voiceReply.classList.remove('hidden');
+    voiceReply.replaceChildren();
+    renderMarkdownInto(voiceReply, state.voice.lastResponse);
+  }
 
   dlDot.classList.toggle('hidden', !state.downloads.some((d) => d.state === 'progressing'));
 
@@ -658,7 +759,14 @@ function render(state: BrowserState): void {
   sleepSelect.value = String(state.resources.sleepMinutes);
   globalShieldBtn.textContent = state.shieldEnabled ? 'Global Shield: On' : 'Global Shield: Off';
   siteShieldBtn.textContent = state.activeSiteAllowed ? 'This site: Allowed' : 'This site: Protected';
-  privacyStats.textContent = `Trackers blocked this session: ${state.totalBlocked}`;
+  const blockedDomainsText =
+    active && active.blockedDomains.length > 0
+      ? ` (${active.blockedDomains.slice(0, 4).join(', ')})`
+      : '';
+  privacyStats.textContent = `Trackers blocked this session: ${state.totalBlocked}${blockedDomainsText}`;
+  siteSecurityInfo.textContent = active
+    ? `${sec.toUpperCase()} · Pop-ups blocked: ${active.popupsBlocked} · Denied perms: ${active.permissionsBlocked.join(', ') || 'none'}${active.certError ? ` · Cert blocked: ${active.certError}` : ''}`
+    : 'Connection: New Tab';
   const { totalRamMb, savedRamMb, sleepingCount } = state.resources;
   resourceStats.textContent =
     sleepingCount > 0
@@ -693,6 +801,22 @@ fwdBtn.addEventListener('click', () => void window.glance.forward());
 reloadBtn.addEventListener('click', () => void window.glance.reload());
 shieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 bookmarkBtn.addEventListener('click', () => void window.glance.toggleBookmark());
+captionsBtn.addEventListener('click', () => {
+  void window.glance.setCaptionsEnabled(!(latestState?.voice.captionsOn ?? false));
+});
+voiceBtn.addEventListener('click', () => openPane('voice'));
+captionCloseBtn.addEventListener('click', () => void window.glance.setCaptionsEnabled(false));
+captionSummarizeBtn.addEventListener('click', async () => {
+  openPane('chat');
+  const b = addAssistantPlaceholder('Summarizing captured captions…');
+  try {
+    const summary = await window.glance.summarizeCaptions();
+    b.replaceChildren();
+    renderMarkdownInto(b, summary);
+  } catch (err) {
+    b.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
 historyBtn.addEventListener('click', () => {
   if (panelOpen && activePane === 'library') togglePanel();
   else openPane('library');
@@ -923,6 +1047,124 @@ engineSelect.addEventListener('change', () => {
 });
 globalShieldBtn.addEventListener('click', () => void window.glance.toggleShield());
 siteShieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
+clearSiteBtn.addEventListener('click', async () => {
+  const cleared = await window.glance.clearSiteData();
+  siteSecurityInfo.textContent = cleared ? `Cleared cookies & storage for ${cleared}` : 'Open an http(s) site first.';
+});
+
+// SEO Audit
+let latestSeoReport: SeoReport | null = null;
+seoRunBtn.addEventListener('click', async () => {
+  seoMetrics.textContent = 'Auditing active page…';
+  seoChecksList.replaceChildren();
+  seoAiAdvice.classList.add('hidden');
+  try {
+    const report = await window.glance.analyzeSeo();
+    latestSeoReport = report;
+    seoAiBtn.disabled = false;
+    seoScoreBadge.textContent = `Score: ${report.score}/100`;
+    seoMetrics.textContent = `${report.wordCount} words · H1:${report.h1Count} H2:${report.h2Count} · Img missing alt:${report.missingAltImages}/${report.totalImages} · Schema:${report.structuredDataTypes.join(', ') || 'none'}`;
+    for (const c of report.checks) {
+      const row = document.createElement('div');
+      row.className = `seo-row ${c.status}`;
+      row.textContent = `[${c.status.toUpperCase()}] ${c.label}: ${c.detail}`;
+      seoChecksList.appendChild(row);
+    }
+  } catch (err) {
+    seoScoreBadge.textContent = 'Score: —';
+    seoMetrics.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+seoAiBtn.addEventListener('click', async () => {
+  if (!latestSeoReport) return;
+  seoAiAdvice.classList.remove('hidden');
+  seoAiAdvice.textContent = 'Generating local SEO suggestions…';
+  try {
+    const res = await window.glance.suggestSeo(latestSeoReport);
+    seoAiAdvice.replaceChildren();
+    renderMarkdownInto(seoAiAdvice, `**${res.model}**\n\n${res.text}`);
+  } catch (err) {
+    seoAiAdvice.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+// Voice Agent & Local Mic VAD
+async function runVoiceText(cmd: string): Promise<void> {
+  const clean = cmd.trim();
+  if (!clean) return;
+  voiceReply.classList.remove('hidden');
+  voiceReply.textContent = `Running "${clean}"…`;
+  try {
+    const res = await window.glance.voiceCommand(clean, voiceSpeakCheck.checked);
+    voiceReply.replaceChildren();
+    renderMarkdownInto(voiceReply, res.reply);
+    if (res.openPane) openPane(res.openPane);
+  } catch (err) {
+    voiceReply.textContent = err instanceof Error ? err.message : String(err);
+  }
+}
+
+voiceForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const cmd = voiceInput.value.trim();
+  if (!cmd) return;
+  voiceInput.value = '';
+  void runVoiceText(cmd);
+});
+voiceStopBtn.addEventListener('click', () => void window.glance.voiceStop());
+for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.voice-quick'))) {
+  btn.addEventListener('click', () => {
+    if (btn.dataset.cmd) void runVoiceText(btn.dataset.cmd);
+  });
+}
+
+let micStream: MediaStream | null = null;
+let micCtx: AudioContext | null = null;
+let micTimer: number | null = null;
+
+function stopMicMonitor(): void {
+  if (micTimer !== null) {
+    window.clearInterval(micTimer);
+    micTimer = null;
+  }
+  micStream?.getTracks().forEach((t) => t.stop());
+  micStream = null;
+  void micCtx?.close();
+  micCtx = null;
+  voiceVadFill.style.width = '0%';
+  voiceMicBtn.textContent = 'Mic Meter: Off';
+}
+
+voiceMicBtn.addEventListener('click', async () => {
+  if (micStream) {
+    stopMicMonitor();
+    return;
+  }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micCtx = new AudioContext();
+    const src = micCtx.createMediaStreamSource(micStream);
+    const analyser = micCtx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    voiceMicBtn.textContent = 'Mic Active (Stop)';
+    micTimer = window.setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      const rms = computeAudioRms(buf);
+      const pct = Math.min(100, Math.round(rms * 420));
+      voiceVadFill.style.width = `${pct}%`;
+      if (isSpeechRms(rms) && !voiceStatusBadge.textContent?.includes('Speech detected')) {
+        voiceStatusBadge.textContent = 'Speech detected — use macOS Dictation (Fn Fn) or whisper-cli';
+      }
+    }, 80);
+  } catch (err) {
+    voiceReply.classList.remove('hidden');
+    voiceReply.textContent = err instanceof Error ? err.message : 'Microphone unavailable';
+    stopMicMonitor();
+  }
+});
 sleepSelect.addEventListener('change', () => {
   const mins = Number(sleepSelect.value);
   if (Number.isFinite(mins)) void window.glance.setSleepMinutes(mins);

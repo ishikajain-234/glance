@@ -932,3 +932,86 @@ body {
 .cli-event.err {
   color: var(--red);
 }
+
+.omnibar-icon.https {
+  color: var(--green);
+}
+
+.omnibar-icon.http {
+  color: #f5b942;
+}
+
+.mini-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #c8daff;
+}
+
+.caption-bar {
+  height: 40px;
+  flex-shrink: 0;
+  margin: 0 8px 6px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.caption-bar.hidden {
+  display: none;
+}
+
+.caption-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: #c8daff;
+}
+
+.caption-text {
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seo-row {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  font-size: 11.5px;
+  border-left: 3px solid var(--muted);
+}
+
+.seo-row.pass {
+  border-left-color: var(--green);
+}
+
+.seo-row.warn {
+  border-left-color: #f5b942;
+}
+
+.seo-row.fail {
+  border-left-color: var(--red);
+}
+
+.vad-meter {
+  height: 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.vad-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--green);
+  transition: width 0.08s;
+}

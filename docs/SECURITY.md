@@ -9,12 +9,15 @@
   - `will-navigate` restricts tabs to `http:` / `https:` / `about:blank` (blocking `file://`, `javascript:`, `data:` execution).
   - Shell UI enforces strict CSP (`default-src 'self'; script-src 'self'; connect-src 'none'`).
 
-## 2. Website Permission Abuse & Tracking
-- **Risk:** Sites silently access camera/mic/location, leak local LAN IP via WebRTC, or track users across sites.
+## 2. Website Permission Abuse, Certificates & Tracking
+- **Risk:** Sites silently access camera/mic/location, spam pop-up windows, serve broken TLS certificates, serve risky executables, leak local LAN IP via WebRTC, or track users across sites.
 - **Controls:**
-  - Web sessions use deny-by-default `setPermissionRequestHandler` (mic and tab display-capture are granted **only** to `index.html`).
+  - Web sessions use deny-by-default `setPermissionRequestHandler` (microphone is granted **only** to `index.html`, never websites) and record blocked permission attempts per tab.
+  - `installCertificateGuard` enforces strict TLS validation (`certificate-error` -> `callback(false)`, never bypasses invalid certs) and Omnibar indicates `HTTPS` vs insecure `HTTP`.
+  - `installWebContentsGuards` blocks unsafe schemes and rate-limits unsolicited pop-up bursts (`>2` in 2s per tab), tracking blocked pop-up counts per tab.
+  - Downloads check executable extensions (`.dmg`, `.pkg`, `.app`, `.sh`, `.exe`, `.bat`) cleanly before user opening.
   - Every tab applies `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`.
-  - `PrivacyShield` blocks known third-party trackers at the network layer (`webRequest.onBeforeRequest`).
+  - `PrivacyShield` blocks known third-party trackers at the network layer (`webRequest.onBeforeRequest`) and logs blocked domains per tab, with 1-click **Clear Site Data**.
   - Private tabs use memory-only partitions (`private-<id>` without `persist:`).
 
 ## 3. Prompt Injection & Runaway AI Agents

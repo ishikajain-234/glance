@@ -76,6 +76,13 @@
           </form>
 
           <div class="nav-right">
+            <button id="captions-btn" type="button" class="mini-btn" title="Live Video Captions (Zero API Key)">CC</button>
+            <button id="voice-btn" type="button" class="icon-btn" title="Voice Agent (Offline TTS + Local Commands)">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="2.2" width="4" height="6.8" rx="2" />
+                <path d="M4 7.8a4 4 0 0 0 8 0M8 11.8v2.2M6 14h4" />
+              </svg>
+            </button>
             <button id="history-btn" type="button" class="icon-btn" title="History (⌘Y)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="8" cy="8" r="5.5" />
@@ -114,7 +121,8 @@
             <div class="segmented">
               <button type="button" class="seg-btn active" data-pane="chat">Chat</button>
               <button type="button" class="seg-btn" data-pane="agent">Agent</button>
-              <button type="button" class="seg-btn" data-pane="library">Library</button>
+              <button type="button" class="seg-btn" data-pane="seo">SEO</button>
+              <button type="button" class="seg-btn" data-pane="voice">Voice</button>
             </div>
             <button id="settings-nav-btn" type="button" class="icon-btn" title="Settings & Privacy">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -204,6 +212,48 @@
             <div id="agent-logs" class="step-list"></div>
           </section>
 
+          <!-- On-Page SEO Inspector (Zero API Key) -->
+          <section id="pane-seo" class="pane hidden">
+            <div class="row-between">
+              <div id="seo-score-badge" class="context-pill">Score: —</div>
+              <div class="row-actions">
+                <button id="seo-run-btn" type="button" class="primary sm">Audit Page</button>
+                <button id="seo-ai-btn" type="button" class="sm" disabled>AI Tips</button>
+              </div>
+            </div>
+            <div id="seo-metrics" class="muted">Open any website and click Audit Page.</div>
+            <div id="seo-checks-list" class="step-list"></div>
+            <div id="seo-ai-advice" class="chat-bubble assistant hidden"></div>
+          </section>
+
+          <!-- Zero-Key Voice Agent & Captions -->
+          <section id="pane-voice" class="pane hidden">
+            <div class="cli-card">
+              <div class="row-between">
+                <span id="voice-status-badge" class="muted">Voice ready (offline macOS say + zero-token router)</span>
+                <button id="voice-stop-btn" type="button" class="text-btn">Mute</button>
+              </div>
+              <div class="row-actions">
+                <button id="voice-mic-btn" type="button" class="sm">Mic Meter: Off</button>
+                <label class="checkbox-row">
+                  <input id="voice-speak-check" type="checkbox" checked />
+                  Speak replies aloud
+                </label>
+              </div>
+              <div id="voice-vad-bar" class="vad-meter"><div id="voice-vad-fill" class="vad-fill"></div></div>
+            </div>
+            <form id="voice-form" class="composer-box">
+              <textarea id="voice-input" rows="2" placeholder="Press Fn twice to dictate or type a voice command (e.g. summarize page, open youtube, check seo)…"></textarea>
+              <button type="submit" class="primary">Run</button>
+            </form>
+            <div class="quick-chips">
+              <button type="button" class="chip voice-quick" data-cmd="summarize this page">Read summary</button>
+              <button type="button" class="chip voice-quick" data-cmd="check seo">Check SEO</button>
+              <button type="button" class="chip voice-quick" data-cmd="turn on captions">Live captions</button>
+            </div>
+            <div id="voice-reply" class="chat-bubble assistant hidden"></div>
+          </section>
+
           <!-- Bookmarks, History & Downloads -->
           <section id="pane-library" class="pane hidden">
             <input id="library-filter" type="text" placeholder="Search bookmarks & history…" />
@@ -257,12 +307,14 @@
             </div>
 
             <div class="setting-group">
-              <label class="setting-label">Privacy Controls</label>
+              <label class="setting-label">Site Security &amp; Privacy Controls</label>
               <div class="row-actions">
                 <button id="global-shield-btn" type="button">Global Shield: On</button>
                 <button id="site-shield-btn" type="button">This site: Protected</button>
+                <button id="clear-site-btn" type="button">Clear Site Data</button>
               </div>
               <div id="privacy-stats" class="muted">Trackers blocked this session: 0</div>
+              <div id="site-security-info" class="muted">Connection: —</div>
             </div>
 
             <div class="setting-group">
@@ -282,6 +334,13 @@
             </div>
           </section>
         </aside>
+      </div>
+
+      <div id="caption-bar" class="caption-bar hidden">
+        <span class="caption-tag">CC</span>
+        <span id="caption-text" class="caption-text">Listening for video captions on active page…</span>
+        <button id="caption-summarize-btn" type="button" class="mini-btn">Summarize</button>
+        <button id="caption-close-btn" type="button" class="mini-btn" title="Close captions">×</button>
       </div>
     </div>
     <script type="module" src="../../dist/renderer/ui.js"></script>

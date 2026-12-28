@@ -13,8 +13,16 @@ import {
   ResourceSummary,
   TabInfo,
   TabMode,
+  VoiceStatus,
 } from '../shared/types';
-import { isSafeWebUrl, SearchEngine, searchOrigin, toUrl } from '../shared/url';
+import {
+  inspectUrlSecurity,
+  isRiskyDownloadFilename,
+  isSafeWebUrl,
+  SearchEngine,
+  searchOrigin,
+  toUrl,
+} from '../shared/url';
 import type { PrivacyShield } from './privacy';
 import type { SleepCandidate } from './resources';
 import { hardenSession, webTabPreferences } from './security';
@@ -30,6 +38,10 @@ interface ManagedTab {
   isSleeping: boolean;
   lastActiveAt: number;
   blockedCount: number;
+  blockedDomains: string[];
+  popupsBlocked: number;
+  permissionsBlocked: string[];
+  certError: string | null;
   loadStartedAt: number | null;
   loadMs: number | null;
   consoleLogs: string[];
@@ -82,6 +94,7 @@ export class TabManager {
     history: HistoryEntry[];
     mcpPort: number | null;
     cli: CliBridgeStatus;
+    voice: VoiceStatus;
   } = () => ({
     hasApiKey: false,
     localAiModel: null,
@@ -91,6 +104,7 @@ export class TabManager {
     history: [],
     mcpPort: null,
     cli: { port: null, paused: false, totalCalls: 0, activeTabId: null, recentEvents: [] },
+    voice: { isSpeaking: false, whisperAvailable: false, captionsOn: false, lastCaption: '', lastResponse: '' },
   });
 
   constructor(
@@ -123,6 +137,7 @@ export class TabManager {
       history: HistoryEntry[];
       mcpPort: number | null;
       cli: CliBridgeStatus;
+      voice: VoiceStatus;
     }
   ): void {
     this.getExtraState = fn;
@@ -143,6 +158,10 @@ export class TabManager {
       isSleeping: false,
       lastActiveAt: Date.now(),
       blockedCount: 0,
+      blockedDomains: [],
+      popupsBlocked: 0,
+      permissionsBlocked: [],
+      certError: null,
       loadStartedAt: null,
       loadMs: null,
       consoleLogs: [],
@@ -319,14 +338,60 @@ export class TabManager {
     this.onChanged();
   }
 
-  incrementBlockedCount(webContentsId: number): void {
+  incrementBlockedCount(webContentsId: number, blockedHost = ''): void {
     for (const tab of this.tabs.values()) {
       if (tab.view && tab.view.webContents.id === webContentsId) {
         tab.blockedCount += 1;
+        if (blockedHost && !tab.blockedDomains.includes(blockedHost) && tab.blockedDomains.length < 25) {
+          tab.blockedDomains.push(blockedHost);
+        }
         this.onChanged();
         return;
       }
     }
+  }
+
+  recordPopupBlocked(webContentsId: number): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.view && tab.view.webContents.id === webContentsId) {
+        tab.popupsBlocked += 1;
+        this.onChanged();
+        return;
+      }
+    }
+  }
+
+  recordPermissionBlocked(webContentsId: number, permission: string): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.view && tab.view.webContents.id === webContentsId) {
+        if (!tab.permissionsBlocked.includes(permission) && tab.permissionsBlocked.length < 15) {
+          tab.permissionsBlocked.push(permission);
+        }
+        this.onChanged();
+        return;
+      }
+    }
+  }
+
+  recordCertError(webContentsId: number, error: string): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.view && tab.view.webContents.id === webContentsId) {
+        tab.certError = error;
+        this.onChanged();
+        return;
+      }
+    }
+  }
+
+  async clearActiveSiteData(): Promise<string> {
+    const active = this.activeTab();
+    if (!active?.view) return '';
+    const url = active.view.webContents.getURL();
+    if (!isSafeWebUrl(url)) return '';
+    const origin = new URL(url).origin;
+    await active.view.webContents.session.clearStorageData({ origin });
+    this.onChanged();
+    return origin;
   }
 
   getPageUrlByWebContentsId(webContentsId: number): string | undefined {
@@ -439,6 +504,11 @@ export class TabManager {
           isLoading: false,
           isSleeping: true,
           blockedCount: tab.blockedCount,
+          blockedDomains: [...tab.blockedDomains],
+          popupsBlocked: tab.popupsBlocked,
+          permissionsBlocked: [...tab.permissionsBlocked],
+          securityState: inspectUrlSecurity(tab.savedUrl),
+          certError: tab.certError,
           loadMs: tab.loadMs,
         });
         continue;
@@ -462,6 +532,11 @@ export class TabManager {
         isLoading: wc.isLoading(),
         isSleeping: false,
         blockedCount: tab.blockedCount,
+        blockedDomains: [...tab.blockedDomains],
+        popupsBlocked: tab.popupsBlocked,
+        permissionsBlocked: [...tab.permissionsBlocked],
+        securityState: isHome ? 'internal' : inspectUrlSecurity(rawUrl),
+        certError: tab.certError,
         loadMs: tab.loadMs,
       });
     }
@@ -483,6 +558,7 @@ export class TabManager {
       find: { ...this.findState },
       mcpPort: extra.mcpPort,
       cli: extra.cli,
+      voice: extra.voice,
       resources: this.getResourcesSummary(),
       agents: extra.agents,
     };
@@ -491,7 +567,7 @@ export class TabManager {
   private createViewForTab(tab: ManagedTab): WebContentsView {
     const ses = session.fromPartition(tab.partition);
     if (!this.preparedPartitions.has(tab.partition)) {
-      hardenSession(ses, false, this.appName);
+      hardenSession(ses, false, this.appName, (wcId, perm) => this.recordPermissionBlocked(wcId, perm));
       this.shield.attachToSession(ses, (wcId) => this.getPageUrlByWebContentsId(wcId));
       this.installDownloads(ses);
       this.preconnectSearch(ses);
@@ -506,6 +582,10 @@ export class TabManager {
     wc.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
       if (isMainFrame && !isInPlace) {
         tab.blockedCount = 0;
+        tab.blockedDomains = [];
+        tab.popupsBlocked = 0;
+        tab.permissionsBlocked = [];
+        tab.certError = null;
         tab.favicon = null;
       }
     });
@@ -582,6 +662,7 @@ export class TabManager {
         receivedBytes: 0,
         totalBytes: item.getTotalBytes(),
         state: 'progressing',
+        isRisky: isRiskyDownloadFilename(filename),
       };
       this.downloads.unshift(entry);
       this.onChanged();

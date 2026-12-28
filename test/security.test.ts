@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSafeWebUrl, searchOrigin, toUrl } from '../src/shared/url';
+import { inspectUrlSecurity, isRiskyDownloadFilename, isSafeWebUrl, searchOrigin, toUrl } from '../src/shared/url';
 import { cleanUserAgent, isTrustedShellSender } from '../src/main/security';
 
 test('isSafeWebUrl allows only http and https', () => {
@@ -51,4 +51,14 @@ test('cleanUserAgent strips Electron and app tokens while keeping Chrome UA inta
     cleanUserAgent(raw, 'glance'),
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.159 Safari/537.36'
   );
+});
+
+test('inspectUrlSecurity and risky download filename checks catch insecure states', () => {
+  assert.equal(inspectUrlSecurity('https://github.com'), 'https');
+  assert.equal(inspectUrlSecurity('http://example.com'), 'http');
+  assert.equal(inspectUrlSecurity('file:///index.html'), 'internal');
+
+  assert.equal(isRiskyDownloadFilename('installer.dmg'), true);
+  assert.equal(isRiskyDownloadFilename('script.sh'), true);
+  assert.equal(isRiskyDownloadFilename('notes.pdf'), false);
 });
