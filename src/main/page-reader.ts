@@ -1,4 +1,6 @@
+import { Readability } from '@mozilla/readability';
 import type { WebContents } from 'electron';
+import { parseHTML } from 'linkedom';
 
 export interface PageElement {
   ref: number;
@@ -247,4 +249,33 @@ export function scanForInjection(snap: PageSnapshot): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Pure helper: uses Firefox's `@mozilla/readability` + `linkedom` to strip navbars/footers/ads
+ * and return clean article prose.
+ */
+export function extractArticleWithReadability(
+  html: string,
+  url: string
+): { title: string; text: string; byline: string | null } | null {
+  if (!html || html.length < 80) return null;
+  try {
+    const { document } = parseHTML(html);
+    try {
+      Object.defineProperty(document, 'baseURI', { value: url, configurable: true });
+    } catch {
+      // ignore if read-only
+    }
+    const parsed = new Readability(document as unknown as Document).parse();
+    const text = (parsed?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (!parsed || text.length < 80) return null;
+    return {
+      title: (parsed.title || '').trim(),
+      text,
+      byline: parsed.byline ? parsed.byline.trim() : null,
+    };
+  } catch {
+    return null;
+  }
 }

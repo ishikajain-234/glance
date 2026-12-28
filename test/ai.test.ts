@@ -15,7 +15,15 @@ import {
 import { extractiveSummary, extractPdfTextFromBuffer, questionNeedsPageContext } from '../src/main/research';
 import { evaluateSeoReport } from '../src/main/seo';
 import { parseVoiceCommand, stripMarkdownForSpeech } from '../src/main/voice';
-import { diffSnapshots, extractReadableContent, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
+import {
+  diffSnapshots,
+  extractArticleWithReadability,
+  extractReadableContent,
+  formatSnapshot,
+  scanForInjection,
+  type PageSnapshot,
+} from '../src/main/page-reader';
+import { encodeWav16k } from '../src/renderer/voice-vad';
 import { passesLuhn, redactPii } from '../src/main/redact';
 import { isRiskyAction } from '../src/main/risk';
 
@@ -292,4 +300,16 @@ test('extractPdfTextFromBuffer pulls readable text from PDF streams cleanly', ()
     'latin1'
   );
   assert.equal(extractPdfTextFromBuffer(samplePdf), 'Glance PDF Summary Test');
+
+  const article = extractArticleWithReadability(
+    '<html><head><title>Reader</title></head><body><nav>Menu</nav><article><h1>Main Title</h1><p>' +
+      'Glance uses Mozilla Readability to strip navigation clutter cleanly. '.repeat(4) +
+      '</p></article><footer>Copyright</footer></body></html>',
+    'https://example.com/post'
+  );
+  assert.equal(Boolean(article && article.text.includes('Mozilla Readability')), true);
+
+  const wav = encodeWav16k([new Float32Array(4800)], 48000);
+  assert.equal(Buffer.from(wav.subarray(0, 4)).toString('ascii'), 'RIFF');
+  assert.equal(wav.length, 44 + 1600 * 2);
 });

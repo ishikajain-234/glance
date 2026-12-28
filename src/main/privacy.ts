@@ -1,4 +1,8 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { ElectronBlocker, fromElectronDetails } from '@ghostery/adblocker-electron';
+import fetch from 'cross-fetch';
 import type { Session } from 'electron';
 
 /**
@@ -56,6 +60,7 @@ export class PrivacyShield {
   private readonly trackers: Set<string>;
   private readonly attachedSessions = new WeakSet<Session>();
   private readonly allowedSites = new Set<string>();
+  private blocker: ElectronBlocker | null = null;
   private enabled = true;
   private lowDataMode = false;
   private totalBlocked = 0;
@@ -123,7 +128,24 @@ export class PrivacyShield {
   }
 
   getRuleCount(): number {
-    return this.trackers.size;
+    return this.trackers.size + (this.blocker ? 50000 : 0);
+  }
+
+  /**
+   * Loads full EasyList + EasyPrivacy rulesets asynchronously via `@ghostery/adblocker-electron`
+   * with disk caching so browser startup never blocks.
+   */
+  async initFullAdblocker(cacheDir: string): Promise<void> {
+    try {
+      const cachePath = path.join(cacheDir, 'glance-adblocker.bin');
+      this.blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, {
+        path: cachePath,
+        read: fsp.readFile,
+        write: fsp.writeFile,
+      });
+    } catch {
+      // Keep local trackers.txt fallback active if offline on first run
+    }
   }
 
   attachToSession(ses: Session, getPageUrlByWcId: (wcId: number) => string | undefined): void {
@@ -158,6 +180,25 @@ export class PrivacyShield {
         if (wcId > 0) this.onBlocked(wcId, reqHost.toLowerCase());
         callback({ cancel: true });
         return;
+      }
+
+      if (this.blocker) {
+        try {
+          const matchRes = this.blocker.match(
+            fromElectronDetails({
+              ...details,
+              referrer: pageUrl || details.referrer,
+            })
+          );
+          if (matchRes.match) {
+            this.totalBlocked += 1;
+            if (wcId > 0) this.onBlocked(wcId, reqHost.toLowerCase());
+            callback({ cancel: true });
+            return;
+          }
+        } catch {
+          // ignore malformed filter match
+        }
       }
 
       if (

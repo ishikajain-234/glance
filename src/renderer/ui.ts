@@ -1,4 +1,4 @@
-import { computeAudioRms, isSpeechRms } from './voice-vad.js';
+import { computeAudioRms, encodeWav16k, isSpeechRms } from './voice-vad.js';
 
 type TabMode = 'normal' | 'private' | 'agent';
 type TabContainer = 'default' | 'work' | 'shopping' | 'research';
@@ -1296,44 +1296,86 @@ for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.voic
 
 let micStream: MediaStream | null = null;
 let micCtx: AudioContext | null = null;
-let micTimer: number | null = null;
+let micProc: ScriptProcessorNode | null = null;
+let recordedChunks: Float32Array[] = [];
+let speechDetected = false;
+let lastSpeechTime = 0;
 
 function stopMicMonitor(): void {
-  if (micTimer !== null) {
-    window.clearInterval(micTimer);
-    micTimer = null;
-  }
+  micProc?.disconnect();
+  micProc = null;
   micStream?.getTracks().forEach((t) => t.stop());
   micStream = null;
   void micCtx?.close();
   micCtx = null;
   voiceVadFill.style.width = '0%';
-  voiceMicBtn.textContent = 'Mic Meter: Off';
+  voiceMicBtn.textContent = 'Mic Listen';
+}
+
+async function finalizeVoiceCapture(sampleRate: number): Promise<void> {
+  const chunks = recordedChunks;
+  recordedChunks = [];
+  stopMicMonitor();
+  if (chunks.length === 0) return;
+
+  voiceStatusBadge.textContent = 'Transcribing offline (whisper-cli)…';
+  try {
+    const wav = encodeWav16k(chunks, sampleRate);
+    const transcript = await window.glance.voiceTranscribeWav(wav);
+    if (!transcript) {
+      voiceStatusBadge.textContent = 'No speech recognized — try speaking clearly.';
+      return;
+    }
+    voiceInput.value = transcript;
+    await runVoiceText(transcript);
+  } catch (err) {
+    voiceReply.classList.remove('hidden');
+    voiceReply.textContent = err instanceof Error ? err.message : String(err);
+  }
 }
 
 voiceMicBtn.addEventListener('click', async () => {
-  if (micStream) {
-    stopMicMonitor();
+  if (micStream && micCtx) {
+    const rate = micCtx.sampleRate;
+    if (speechDetected) {
+      await finalizeVoiceCapture(rate);
+    } else {
+      recordedChunks = [];
+      stopMicMonitor();
+    }
     return;
   }
   try {
     micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     micCtx = new AudioContext();
     const src = micCtx.createMediaStreamSource(micStream);
-    const analyser = micCtx.createAnalyser();
-    analyser.fftSize = 512;
-    src.connect(analyser);
-    const buf = new Float32Array(analyser.fftSize);
-    voiceMicBtn.textContent = 'Mic Active (Stop)';
-    micTimer = window.setInterval(() => {
-      analyser.getFloatTimeDomainData(buf);
-      const rms = computeAudioRms(buf);
-      const pct = Math.min(100, Math.round(rms * 420));
-      voiceVadFill.style.width = `${pct}%`;
-      if (isSpeechRms(rms) && !voiceStatusBadge.textContent?.includes('Speech detected')) {
-        voiceStatusBadge.textContent = 'Speech detected — use macOS Dictation (Fn Fn) or whisper-cli';
+    micProc = micCtx.createScriptProcessor(4096, 1, 1);
+    recordedChunks = [];
+    speechDetected = false;
+    lastSpeechTime = Date.now();
+    const rate = micCtx.sampleRate;
+
+    micProc.onaudioprocess = (e) => {
+      const data = e.inputBuffer.getChannelData(0);
+      const rms = computeAudioRms(data);
+      voiceVadFill.style.width = `${Math.min(100, Math.round(rms * 420))}%`;
+      recordedChunks.push(new Float32Array(data));
+      if (recordedChunks.length > 180) recordedChunks.shift(); // cap ~45s buffer
+
+      if (isSpeechRms(rms)) {
+        speechDetected = true;
+        lastSpeechTime = Date.now();
+        voiceStatusBadge.textContent = 'Listening… (pause 1s to send)';
+      } else if (speechDetected && Date.now() - lastSpeechTime > 950) {
+        speechDetected = false;
+        void finalizeVoiceCapture(rate);
       }
-    }, 80);
+    };
+
+    src.connect(micProc);
+    micProc.connect(micCtx.destination);
+    voiceMicBtn.textContent = 'Stop Mic';
+    voiceStatusBadge.textContent = 'Listening… speak a command';
   } catch (err) {
     voiceReply.classList.remove('hidden');
     voiceReply.textContent = err instanceof Error ? err.message : 'Microphone unavailable';

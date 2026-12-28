@@ -1,9 +1,15 @@
 import zlib from 'node:zlib';
 import type { WebContents } from 'electron';
+import { PDFParse } from 'pdf-parse';
 import type { AiProviderMode, ConsentPreview, ResearchAnswer } from '../shared/types';
 import { isSafeWebUrl } from '../shared/url';
 import { runGeminiTurn } from './ai';
-import { formatSnapshot, readPageSnapshot, scanForInjection } from './page-reader';
+import {
+  extractArticleWithReadability,
+  formatSnapshot,
+  readPageSnapshot,
+  scanForInjection,
+} from './page-reader';
 import { redactPii } from './redact';
 
 /**
@@ -47,12 +53,19 @@ export function extractPdfTextFromBuffer(buf: Buffer): string {
 async function fetchPdfText(url: string): Promise<string> {
   if (!isSafeWebUrl(url)) return '';
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 7000);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) return '';
-    const buf = Buffer.from(await res.arrayBuffer());
-    return extractPdfTextFromBuffer(buf.subarray(0, 4 * 1024 * 1024));
+    const buf = Buffer.from(await res.arrayBuffer()).subarray(0, 6 * 1024 * 1024);
+    try {
+      const parser = new PDFParse({ data: buf });
+      const result = await parser.getText();
+      if (result?.text?.trim()) return result.text.replace(/\s+/g, ' ').trim();
+    } catch {
+      // Fall back to lightweight stream parser for minimal/custom PDFs
+    }
+    return extractPdfTextFromBuffer(buf);
   } catch {
     return '';
   } finally {
@@ -130,6 +143,14 @@ export async function askOrSummarizePage(params: {
   if (isPdfUrl && snap.text.length < 120) {
     const pdfText = await fetchPdfText(snap.url);
     if (pdfText) snap.text = pdfText;
+  } else if (!isPdfUrl && isSafeWebUrl(snap.url)) {
+    const html = (await params.wc
+      .executeJavaScript('document.documentElement.outerHTML')
+      .catch(() => '')) as string;
+    const article = extractArticleWithReadability(html, snap.url);
+    if (article && article.text.length >= 120) {
+      snap.text = article.byline ? `By ${article.byline}\n\n${article.text}` : article.text;
+    }
   }
 
   const hasRealPage = isSafeWebUrl(snap.url);

@@ -16,6 +16,7 @@ import {
   waitForPage,
 } from './page-actions';
 import {
+  extractArticleWithReadability,
   extractReadableContent,
   formatSnapshot,
   readPageSnapshot,
@@ -288,6 +289,15 @@ export class McpBridgeServer {
     }
 
     const snap = await readPageSnapshot(wc);
+    if (name === 'extract') {
+      const html = (await wc
+        .executeJavaScript('document.documentElement.outerHTML')
+        .catch(() => '')) as string;
+      const article = extractArticleWithReadability(html, snap.url);
+      if (article && article.text.length >= 120) {
+        snap.text = article.byline ? `By ${article.byline}\n\n${article.text}` : article.text;
+      }
+    }
     const warning = scanForInjection(snap);
     const body =
       name === 'extract'

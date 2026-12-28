@@ -880,6 +880,7 @@ async function createBrowserWindow(): Promise<void> {
   );
   shield.setEnabled(saved.shieldEnabled);
   shield.setLowDataMode(saved.lowDataMode);
+  void shield.initFullAdblocker(app.getPath('userData'));
 
   hardenSession(session.defaultSession, true, appName);
 

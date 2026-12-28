@@ -165,9 +165,19 @@ function findWhisperBinary(): string | null {
   return null;
 }
 
+function findWhisperModel(): string | null {
+  const modelDir = path.join(os.homedir(), '.glance', 'models');
+  for (const name of ['ggml-tiny.en.bin', 'ggml-base.en.bin', 'ggml-small.en.bin', 'ggml-tiny.bin']) {
+    const p = path.join(modelDir, name);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
 export class VoiceController {
   private sayProc: ChildProcess | null = null;
   private readonly whisperBin: string | null;
+  private readonly whisperModel: string | null;
   private captionsOn = false;
   private captionTimer: NodeJS.Timeout | null = null;
   private lastCaption = '';
@@ -176,12 +186,13 @@ export class VoiceController {
 
   constructor(private readonly onChanged: () => void) {
     this.whisperBin = findWhisperBinary();
+    this.whisperModel = findWhisperModel();
   }
 
   getStatus(): VoiceStatus {
     return {
       isSpeaking: this.sayProc !== null,
-      whisperAvailable: this.whisperBin !== null,
+      whisperAvailable: this.whisperBin !== null && this.whisperModel !== null,
       captionsOn: this.captionsOn,
       lastCaption: this.lastCaption,
       lastResponse: this.lastResponse,
@@ -260,19 +271,24 @@ export class VoiceController {
   }
 
   async transcribeWavLocal(wavBytes: Uint8Array): Promise<string> {
-    if (!this.whisperBin) {
+    if (!this.whisperBin || !this.whisperModel) {
       throw new Error(
-        'Offline whisper-cli not installed. Type or use macOS Dictation (Edit -> Start Dictation / Fn twice) in the Voice box — zero API key required.'
+        'Offline whisper-cli or model (~/.glance/models/ggml-tiny.en.bin) not found. Type or use macOS Dictation.'
       );
     }
     const tmpFile = path.join(os.tmpdir(), `glance-voice-${Date.now()}.wav`);
     fs.writeFileSync(tmpFile, wavBytes);
     try {
       const text = await new Promise<string>((resolve, reject) => {
-        execFile(this.whisperBin!, ['--no-timestamps', '-f', tmpFile], { timeout: 15000 }, (err, stdout) => {
-          if (err) reject(err);
-          else resolve(stdout.trim());
-        });
+        execFile(
+          this.whisperBin!,
+          ['-m', this.whisperModel!, '--no-timestamps', '-nt', '-f', tmpFile],
+          { timeout: 15000 },
+          (err, stdout) => {
+            if (err) reject(err);
+            else resolve(stdout.replace(/\[BLANK_AUDIO\]/gi, '').trim());
+          }
+        );
       });
       return text;
     } finally {
