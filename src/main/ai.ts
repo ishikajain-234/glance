@@ -138,40 +138,83 @@ export function pickOllamaModel(models: string[], task: AiTaskKind): string | nu
 
 /**
  * Pure helper: extracts a JSON tool invocation from plain text if a local model outputs
- * `{"name": "...", "arguments": {...}}` inside content instead of structured `tool_calls`.
+ * `<tool_call>{...}</tool_call>`, a fenced JSON block, or prose containing `{"name": "...", "arguments": {...}}`.
  */
 export function parseToolCallFromText(
   content: string
 ): { name: string; args: Record<string, unknown> } | null {
   const trimmed = content.trim();
   if (!trimmed) return null;
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = (fenced ? fenced[1] : trimmed).trim();
-  if (!candidate.startsWith('{') || !candidate.endsWith('}')) return null;
 
-  try {
-    const parsed = JSON.parse(candidate) as {
-      name?: unknown;
-      tool?: unknown;
-      arguments?: unknown;
-      args?: unknown;
-    };
-    const name =
-      typeof parsed.name === 'string'
-        ? parsed.name
-        : typeof parsed.tool === 'string'
-          ? parsed.tool
-          : null;
-    if (!name) return null;
-    const rawArgs = parsed.arguments ?? parsed.args;
-    const args =
-      rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
-        ? (rawArgs as Record<string, unknown>)
-        : {};
-    return { name, args };
-  } catch {
-    return null;
+  const candidates: string[] = [];
+  const toolCallTag = trimmed.match(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i);
+  if (toolCallTag?.[1]) candidates.push(toolCallTag[1].trim());
+
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+
+  candidates.push(trimmed);
+
+  // Also scan for the first balanced {...} JSON object in case the model prefixed/suffixed prose.
+  const firstBrace = trimmed.indexOf('{');
+  if (firstBrace !== -1) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = firstBrace; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inString) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (!inString) {
+        if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            candidates.push(trimmed.slice(firstBrace, i + 1));
+            break;
+          }
+        }
+      }
+    }
   }
+
+  for (const candidate of candidates) {
+    if (!candidate.startsWith('{') || !candidate.endsWith('}')) continue;
+    try {
+      const parsed = JSON.parse(candidate) as {
+        name?: unknown;
+        tool?: unknown;
+        arguments?: unknown;
+        args?: unknown;
+      };
+      const name =
+        typeof parsed.name === 'string'
+          ? parsed.name
+          : typeof parsed.tool === 'string'
+            ? parsed.tool
+            : null;
+      if (!name) continue;
+      const rawArgs = parsed.arguments ?? parsed.args;
+      const args =
+        rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+          ? (rawArgs as Record<string, unknown>)
+          : {};
+      return { name, args };
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
 }
 
 /**

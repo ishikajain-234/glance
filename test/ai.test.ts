@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveQuickNavigation } from '../src/main/agent';
+import { formatToolSignature, isRepeatedActionLoop, resolveQuickNavigation } from '../src/main/agent';
 import {
   getModelChainForTask,
   isTransientCapacityError,
@@ -319,4 +319,26 @@ test('extractPdfTextFromBuffer pulls readable text from PDF streams cleanly', ()
   const wav = encodeWav16k([new Float32Array(4800)], 48000);
   assert.equal(Buffer.from(wav.subarray(0, 4)).toString('ascii'), 'RIFF');
   assert.equal(wav.length, 44 + 1600 * 2);
+});
+
+test('parseToolCallFromText extracts tool calls from XML tags, fenced blocks, and prose', () => {
+  assert.deepEqual(
+    parseToolCallFromText('<tool_call>\n{"name": "click", "arguments": {"ref": 4}}\n</tool_call>'),
+    { name: 'click', args: { ref: 4 } }
+  );
+  assert.deepEqual(
+    parseToolCallFromText('Let me search now:\n{"name": "type", "arguments": {"ref": 1, "text": "macbook", "submit": true}}\nThanks!'),
+    { name: 'type', args: { ref: 1, text: 'macbook', submit: true } }
+  );
+  assert.equal(parseToolCallFromText('No tool call here, just plain text.'), null);
+});
+
+test('isRepeatedActionLoop detects consecutive repeats and oscillation', () => {
+  const sigClick = formatToolSignature('click', { ref: 3 });
+  const sigScroll = formatToolSignature('scroll', { direction: 'down' });
+
+  assert.equal(isRepeatedActionLoop([sigClick], sigClick), false);
+  assert.equal(isRepeatedActionLoop([sigClick, sigClick], sigClick), true);
+  assert.equal(isRepeatedActionLoop([sigClick, sigScroll, sigClick, sigScroll, sigClick], sigClick), true);
+  assert.equal(isRepeatedActionLoop([sigClick, sigScroll], sigClick), false);
 });
