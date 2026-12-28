@@ -234,15 +234,18 @@ async function callOllamaTurn(params: {
   messages?: ChatMessage[];
   tools?: ToolDeclaration[];
   maxOutputTokens?: number;
+  onChunk?: (partialText: string) => void;
 }): Promise<AiTurnResult> {
   const historyMessages =
     params.messages && params.messages.length > 0
       ? params.messages
       : [{ role: 'user' as const, content: params.input }];
 
+  const shouldStream = Boolean(params.onChunk) && (!params.tools || params.tools.length === 0);
+
   const body: Record<string, unknown> = {
     model: params.model,
-    stream: false,
+    stream: shouldStream,
     keep_alive: '10m',
     messages: [
       ...(params.systemInstruction ? [{ role: 'system', content: params.systemInstruction }] : []),
@@ -269,11 +272,55 @@ async function callOllamaTurn(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const json = (await res.json()) as OllamaChatResponse;
+
   if (!res.ok) {
-    throw new Error(json.error || `Ollama HTTP ${res.status}`);
+    const errJson = (await res.json().catch(() => ({}))) as OllamaChatResponse;
+    throw new Error(errJson.error || `Ollama HTTP ${res.status}`);
   }
-  return parseOllamaChatResponse(json, params.model);
+
+  if (!shouldStream || !res.body) {
+    const json = (await res.json()) as OllamaChatResponse;
+    return parseOllamaChatResponse(json, params.model);
+  }
+
+  // Stream NDJSON tokens live to the Chat UI
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+  let tokens = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      const clean = line.trim();
+      if (!clean) continue;
+      try {
+        const chunk = JSON.parse(clean) as OllamaChatResponse & { done?: boolean };
+        if (chunk.message?.content) {
+          fullText += chunk.message.content;
+          params.onChunk?.(fullText);
+        }
+        if (chunk.done) {
+          tokens = (chunk.prompt_eval_count ?? 0) + (chunk.eval_count ?? 0);
+        }
+      } catch {
+        // ignore partial JSON line
+      }
+    }
+  }
+
+  return {
+    model: `ollama:${params.model}`,
+    text: fullText.trim(),
+    toolCall: null,
+    tokens,
+  };
 }
 
 /**
@@ -473,6 +520,7 @@ export async function runGeminiTurn(params: {
   messages?: ChatMessage[];
   tools?: ToolDeclaration[];
   maxOutputTokens?: number;
+  onChunk?: (partialText: string) => void;
 }): Promise<AiTurnResult> {
   const provider = params.provider ?? 'auto';
   const tryLocal = async (): Promise<AiTurnResult | null> => {
@@ -485,6 +533,7 @@ export async function runGeminiTurn(params: {
       messages: params.messages,
       tools: params.tools,
       maxOutputTokens: params.maxOutputTokens,
+      onChunk: params.onChunk,
     });
   };
 

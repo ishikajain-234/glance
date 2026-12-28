@@ -57,6 +57,7 @@ export class PrivacyShield {
   private readonly attachedSessions = new WeakSet<Session>();
   private readonly allowedSites = new Set<string>();
   private enabled = true;
+  private lowDataMode = false;
   private totalBlocked = 0;
 
   constructor(
@@ -77,6 +78,14 @@ export class PrivacyShield {
 
   setEnabled(value: boolean): void {
     this.enabled = value;
+  }
+
+  isLowDataMode(): boolean {
+    return this.lowDataMode;
+  }
+
+  setLowDataMode(value: boolean): void {
+    this.lowDataMode = value;
   }
 
   getAllowedSites(): string[] {
@@ -145,6 +154,24 @@ export class PrivacyShield {
       }
 
       if (isThirdPartyRequest(details.url, pageUrl) && isTrackerDomain(reqHost, this.trackers)) {
+        this.totalBlocked += 1;
+        if (wcId > 0) this.onBlocked(wcId, reqHost.toLowerCase());
+        callback({ cancel: true });
+        return;
+      }
+
+      if (
+        this.lowDataMode &&
+        isThirdPartyRequest(details.url, pageUrl) &&
+        (details.resourceType === 'media' || details.resourceType === 'font')
+      ) {
+        this.totalBlocked += 1;
+        if (wcId > 0) this.onBlocked(wcId, `${reqHost.toLowerCase()} (data-saver)`);
+        callback({ cancel: true });
+        return;
+      }
+
+      if (/\/(?:pagead|adservice|pixel\.gif|telemetry|beacon\.js)/i.test(details.url) && isThirdPartyRequest(details.url, pageUrl)) {
         this.totalBlocked += 1;
         if (wcId > 0) this.onBlocked(wcId, reqHost.toLowerCase());
         callback({ cancel: true });

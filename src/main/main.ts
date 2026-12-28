@@ -176,6 +176,32 @@ function registerIpc(): void {
     tabManager?.close(id);
   });
 
+  ipcMain.handle('tabs:pin', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof id === 'string') tabManager?.togglePin(id);
+  });
+
+  ipcMain.handle('tabs:mute', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof id === 'string') tabManager?.toggleMute(id);
+  });
+
+  ipcMain.handle('tabs:duplicate', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof id !== 'string') return '';
+    return tabManager?.duplicateTab(id) ?? '';
+  });
+
+  ipcMain.handle('tabs:split', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    tabManager?.setSplitTab(typeof id === 'string' && id ? id : null);
+  });
+
+  ipcMain.handle('page:save-offline', async (event) => {
+    assertTrustedIpc(event, shellUrl);
+    return (await tabManager?.saveActivePageOffline()) ?? '';
+  });
+
   ipcMain.handle('tabs:reopen', (event) => {
     assertTrustedIpc(event, shellUrl);
     tabManager?.reopenClosedTab();
@@ -239,6 +265,15 @@ function registerIpc(): void {
     pushState();
   });
 
+  ipcMain.handle('privacy:toggle-low-data', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    if (!shield) return;
+    const next = !shield.isLowDataMode();
+    shield.setLowDataMode(next);
+    settings?.update({ lowDataMode: next });
+    pushState();
+  });
+
   ipcMain.handle('privacy:toggle-site', (event) => {
     assertTrustedIpc(event, shellUrl);
     const active = tabManager?.getActiveWebContents();
@@ -278,9 +313,39 @@ function registerIpc(): void {
     pushState();
   });
 
+  ipcMain.handle('library:remove-bookmark', (event, url: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof url === 'string') library?.removeBookmark(url);
+    pushState();
+  });
+
+  ipcMain.handle('library:remove-history', (event, url: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof url === 'string') library?.removeHistoryItem(url);
+    pushState();
+  });
+
   ipcMain.handle('library:clear-history', (event) => {
     assertTrustedIpc(event, shellUrl);
     library?.clearHistory();
+    pushState();
+  });
+
+  ipcMain.handle('notes:add', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const note = library?.addNote(
+      String(obj.title ?? 'Note'),
+      String(obj.content ?? ''),
+      String(obj.sourceUrl ?? '')
+    );
+    pushState();
+    return note;
+  });
+
+  ipcMain.handle('notes:delete', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof id === 'string') library?.deleteNote(id);
     pushState();
   });
 
@@ -376,6 +441,7 @@ function registerIpc(): void {
       question: q,
       includePage,
       history,
+      onChunk: (partial) => shellView?.webContents.send('ai:stream', partial),
     });
   });
 
@@ -491,6 +557,7 @@ function registerIpc(): void {
       apiKey: settings?.getApiKey() ?? '',
       provider: settings?.getAll().aiProvider ?? 'local',
       question,
+      onChunk: (partial) => shellView?.webContents.send('ai:stream', partial),
     });
   });
 
@@ -740,6 +807,11 @@ function installMenu(): void {
         },
         { label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => tabManager?.reopenClosedTab() },
         {
+          label: 'Save Page Offline (MHTML)',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => void tabManager?.saveActivePageOffline().catch(() => {}),
+        },
+        {
           label: 'Close Tab',
           accelerator: 'CmdOrCtrl+W',
           click: () => {
@@ -807,6 +879,7 @@ async function createBrowserWindow(): Promise<void> {
     saved.allowedSites
   );
   shield.setEnabled(saved.shieldEnabled);
+  shield.setLowDataMode(saved.lowDataMode);
 
   hardenSession(session.defaultSession, true, appName);
 
@@ -916,16 +989,18 @@ async function createBrowserWindow(): Promise<void> {
 
   tabManager.setResourceSummaryProvider(() => resources!.getSummary());
   tabManager.setExtraStateProvider(() => {
-    const lib = library?.getData() ?? { bookmarks: [], history: [] };
+    const lib = library?.getData() ?? { bookmarks: [], history: [], notes: [] };
     return {
       hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
       localAiModel: cachedLocalAiModel,
       aiProvider: settings?.getAll().aiProvider ?? 'local',
+      lowDataMode: settings?.getAll().lowDataMode ?? false,
       fingerprintShield: settings?.getAll().fingerprintShield ?? true,
       proxyRule: settings?.getAll().proxyRule ?? 'direct',
       agents: agent!.getDashboardState(),
       bookmarks: lib.bookmarks,
       history: lib.history,
+      notes: lib.notes,
       mcpPort: mcpBridge?.getPort() ?? null,
       cli: mcpBridge?.getStatus() ?? {
         port: null,
@@ -947,8 +1022,10 @@ async function createBrowserWindow(): Promise<void> {
   layout();
   await shellView.webContents.loadFile(shellHtmlPath);
   await suggestView.webContents.loadFile(suggestHtmlPath);
-  tabManager.create(undefined, 'normal');
-  focusOmnibar();
+  if (!tabManager.restoreSession()) {
+    tabManager.create(undefined, 'normal');
+    focusOmnibar();
+  }
   resources.start();
   void refreshLocalAiModel();
 }
@@ -960,6 +1037,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  tabManager?.saveSessionNow();
   agent?.stopAll();
   voice?.stopAll();
   resources?.stop();

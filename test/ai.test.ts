@@ -12,7 +12,7 @@ import {
   pickOllamaModel,
   selectModelForTask,
 } from '../src/main/ai';
-import { extractiveSummary, questionNeedsPageContext } from '../src/main/research';
+import { extractiveSummary, extractPdfTextFromBuffer, questionNeedsPageContext } from '../src/main/research';
 import { evaluateSeoReport } from '../src/main/seo';
 import { parseVoiceCommand, stripMarkdownForSpeech } from '../src/main/voice';
 import { diffSnapshots, extractReadableContent, formatSnapshot, scanForInjection, type PageSnapshot } from '../src/main/page-reader';
@@ -284,4 +284,12 @@ test('Voice zero-token command router and markdown stripper work offline', () =>
   });
   assert.deepEqual(parseVoiceCommand('what is recursion?'), { kind: 'ask', question: 'what is recursion?' });
   assert.equal(stripMarkdownForSpeech('**Hello** `world` [link](https://a.com)'), 'Hello world link');
+});
+
+test('extractPdfTextFromBuffer pulls readable text from PDF streams cleanly', () => {
+  const samplePdf = Buffer.from(
+    '%PDF-1.4\n1 0 obj\n<< /Length 44 >>\nstream\nBT (Glance PDF Summary Test) Tj ET\nendstream\nendobj\n',
+    'latin1'
+  );
+  assert.equal(extractPdfTextFromBuffer(samplePdf), 'Glance PDF Summary Test');
 });

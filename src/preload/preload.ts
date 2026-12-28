@@ -7,6 +7,11 @@ contextBridge.exposeInMainWorld('glance', {
     ipcRenderer.invoke('tabs:create', { mode, url, container }),
   activateTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:activate', id),
   closeTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:close', id),
+  pinTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:pin', id),
+  muteTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:mute', id),
+  duplicateTab: (id: string): Promise<string> => ipcRenderer.invoke('tabs:duplicate', id),
+  setSplitTab: (id: string | null): Promise<void> => ipcRenderer.invoke('tabs:split', id),
+  savePageOffline: (): Promise<string> => ipcRenderer.invoke('page:save-offline'),
   reopenTab: (): Promise<void> => ipcRenderer.invoke('tabs:reopen'),
   navigate: (input: string): Promise<void> => ipcRenderer.invoke('nav:go', input),
   back: (): Promise<void> => ipcRenderer.invoke('nav:back'),
@@ -19,6 +24,7 @@ contextBridge.exposeInMainWorld('glance', {
   stopFind: (): Promise<void> => ipcRenderer.invoke('page:stop-find'),
   showInFinder: (savePath: string): Promise<void> => ipcRenderer.invoke('downloads:show', savePath),
   toggleShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-shield'),
+  toggleLowDataMode: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-low-data'),
   toggleSiteShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-site'),
   clearSiteData: (): Promise<string> => ipcRenderer.invoke('privacy:clear-site-data'),
   toggleFingerprintShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-fingerprint'),
@@ -37,7 +43,12 @@ contextBridge.exposeInMainWorld('glance', {
     ipcRenderer.invoke('voice:set-captions', enabled),
   summarizeCaptions: (): Promise<string> => ipcRenderer.invoke('voice:summarize-captions'),
   toggleBookmark: (): Promise<void> => ipcRenderer.invoke('library:toggle-bookmark'),
+  removeBookmark: (url: string): Promise<void> => ipcRenderer.invoke('library:remove-bookmark', url),
+  removeHistoryItem: (url: string): Promise<void> => ipcRenderer.invoke('library:remove-history', url),
   clearHistory: (): Promise<void> => ipcRenderer.invoke('library:clear-history'),
+  addNote: (title: string, content: string, sourceUrl: string): Promise<unknown> =>
+    ipcRenderer.invoke('notes:add', { title, content, sourceUrl }),
+  deleteNote: (id: string): Promise<void> => ipcRenderer.invoke('notes:delete', id),
   setSleepMinutes: (minutes: number): Promise<void> =>
     ipcRenderer.invoke('resources:set-sleep', minutes),
   setPanelOpen: (open: boolean): Promise<void> => ipcRenderer.invoke('ui:set-panel', open),
@@ -100,5 +111,10 @@ contextBridge.exposeInMainWorld('glance', {
     const handler = () => listener();
     ipcRenderer.on('ui:open-history', handler);
     return () => ipcRenderer.removeListener('ui:open-history', handler);
+  },
+  onAiStream: (listener: (partialText: string) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, text: string) => listener(text);
+    ipcRenderer.on('ai:stream', handler);
+    return () => ipcRenderer.removeListener('ai:stream', handler);
   },
 });

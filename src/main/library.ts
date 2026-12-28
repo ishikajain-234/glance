@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app } from 'electron';
+import type { ResearchNote } from '../shared/types';
 import { isSafeWebUrl } from '../shared/url';
 
 export interface BookmarkItem {
@@ -18,6 +19,7 @@ export interface HistoryItem {
 export interface LibraryData {
   bookmarks: BookmarkItem[];
   history: HistoryItem[];
+  notes: ResearchNote[];
 }
 
 const MAX_HISTORY = 200;
@@ -99,6 +101,7 @@ export class LibraryStore {
     return {
       bookmarks: [...this.data.bookmarks],
       history: [...this.data.history],
+      notes: [...this.data.notes],
     };
   }
 
@@ -111,13 +114,41 @@ export class LibraryStore {
     this.save();
   }
 
+  removeBookmark(url: string): void {
+    this.data.bookmarks = this.data.bookmarks.filter((b) => b.url !== url);
+    this.save();
+  }
+
   recordVisit(url: string, title: string): void {
     this.data.history = recordHistoryItem(this.data.history, url, title);
     this.save();
   }
 
+  removeHistoryItem(url: string): void {
+    this.data.history = this.data.history.filter((h) => h.url !== url);
+    this.save();
+  }
+
   clearHistory(): void {
     this.data.history = [];
+    this.save();
+  }
+
+  addNote(title: string, content: string, sourceUrl: string): ResearchNote {
+    const note: ResearchNote = {
+      id: `note-${Date.now()}`,
+      title: (title || 'Research Note').slice(0, 80),
+      content: content.trim(),
+      sourceUrl,
+      createdAt: Date.now(),
+    };
+    this.data.notes = [note, ...this.data.notes].slice(0, 100);
+    this.save();
+    return note;
+  }
+
+  deleteNote(id: string): void {
+    this.data.notes = this.data.notes.filter((n) => n.id !== id);
     this.save();
   }
 
@@ -128,9 +159,10 @@ export class LibraryStore {
       return {
         bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
         history: Array.isArray(parsed.history) ? parsed.history : [],
+        notes: Array.isArray(parsed.notes) ? parsed.notes : [],
       };
     } catch {
-      return { bookmarks: [], history: [] };
+      return { bookmarks: [], history: [], notes: [] };
     }
   }
 

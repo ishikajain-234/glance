@@ -8,6 +8,7 @@ export interface GlanceSettings {
   searchEngine: SearchEngine;
   aiProvider: AiProviderMode;
   shieldEnabled: boolean;
+  lowDataMode: boolean;
   fingerprintShield: boolean;
   proxyRule: string;
   sleepMinutes: number;
@@ -19,6 +20,7 @@ const DEFAULT_SETTINGS: GlanceSettings = {
   searchEngine: 'google',
   aiProvider: 'local',
   shieldEnabled: true,
+  lowDataMode: false,
   fingerprintShield: true,
   proxyRule: 'direct',
   sleepMinutes: 10,
@@ -40,6 +42,7 @@ export class SettingsStore {
       searchEngine: this.data.searchEngine,
       aiProvider: this.data.aiProvider,
       shieldEnabled: this.data.shieldEnabled,
+      lowDataMode: this.data.lowDataMode,
       fingerprintShield: this.data.fingerprintShield,
       proxyRule: this.data.proxyRule,
       sleepMinutes: this.data.sleepMinutes,
@@ -52,7 +55,7 @@ export class SettingsStore {
     patch: Partial<
       Pick<
         GlanceSettings,
-        'searchEngine' | 'aiProvider' | 'shieldEnabled' | 'fingerprintShield' | 'proxyRule' | 'sleepMinutes' | 'allowedSites'
+        'searchEngine' | 'aiProvider' | 'shieldEnabled' | 'lowDataMode' | 'fingerprintShield' | 'proxyRule' | 'sleepMinutes' | 'allowedSites'
       >
     >
   ): void {
@@ -105,6 +108,7 @@ export class SettingsStore {
             ? parsed.aiProvider
             : DEFAULT_SETTINGS.aiProvider,
         shieldEnabled: parsed.shieldEnabled ?? DEFAULT_SETTINGS.shieldEnabled,
+        lowDataMode: parsed.lowDataMode ?? DEFAULT_SETTINGS.lowDataMode,
         fingerprintShield: parsed.fingerprintShield ?? DEFAULT_SETTINGS.fingerprintShield,
         proxyRule: typeof parsed.proxyRule === 'string' && parsed.proxyRule.trim() ? parsed.proxyRule : DEFAULT_SETTINGS.proxyRule,
         sleepMinutes: typeof parsed.sleepMinutes === 'number' ? parsed.sleepMinutes : DEFAULT_SETTINGS.sleepMinutes,

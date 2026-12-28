@@ -1045,3 +1045,37 @@ body {
 .container-research {
   background: #3ecf8e;
 }
+
+.tab.pinned {
+  min-width: 44px;
+  max-width: 80px;
+}
+
+.tab.split {
+  border-color: rgba(76, 130, 247, 0.55);
+}
+
+.lib-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lib-row .lib-item {
+  flex: 1;
+}
+
+.lib-del {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.lib-del:hover {
+  color: var(--red);
+  background: rgba(255, 255, 255, 0.06);
+}

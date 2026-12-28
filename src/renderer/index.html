@@ -82,6 +82,8 @@
           </form>
 
           <div class="nav-right">
+            <button id="split-btn" type="button" class="mini-btn" title="Split Screen with next tab">Split</button>
+            <button id="save-offline-btn" type="button" class="mini-btn" title="Save Page Offline MHTML (⌘S)">Save</button>
             <button id="captions-btn" type="button" class="mini-btn" title="Live Video Captions (Zero API Key)">CC</button>
             <button id="voice-btn" type="button" class="icon-btn" title="Voice Agent (Offline TTS + Local Commands)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -278,6 +280,11 @@
               <span>Downloads</span>
             </div>
             <div id="downloads-list" class="lib-items"></div>
+
+            <div class="sub-header">
+              <span>Saved Research Notes</span>
+            </div>
+            <div id="notes-list" class="lib-items"></div>
           </section>
 
           <!-- Settings, Privacy & System Stats -->
@@ -316,6 +323,7 @@
               <label class="setting-label">Site Security, Fingerprinting &amp; Privacy</label>
               <div class="row-actions">
                 <button id="global-shield-btn" type="button">Global Shield: On</button>
+                <button id="low-data-btn" type="button">Low-Data: Off</button>
                 <button id="fp-shield-btn" type="button">Fingerprint Shield: On</button>
               </div>
               <div class="row-actions">

@@ -16,6 +16,9 @@ interface TabInfo {
   canGoForward: boolean;
   isLoading: boolean;
   isSleeping: boolean;
+  isPinned: boolean;
+  isMuted: boolean;
+  isSplit: boolean;
   blockedCount: number;
   blockedDomains: string[];
   popupsBlocked: number;
@@ -122,6 +125,14 @@ interface HistoryEntry {
   visitedAt: number;
 }
 
+interface ResearchNote {
+  id: string;
+  title: string;
+  content: string;
+  sourceUrl: string;
+  createdAt: number;
+}
+
 interface CliEvent {
   time: number;
   tool: string;
@@ -141,9 +152,11 @@ interface CliBridgeStatus {
 interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
+  splitTabId: string | null;
   searchEngine: SearchEngine;
   aiProvider: AiProviderMode;
   shieldEnabled: boolean;
+  lowDataMode: boolean;
   fingerprintShield: boolean;
   proxyRule: string;
   activeSiteAllowed: boolean;
@@ -152,6 +165,7 @@ interface BrowserState {
   localAiModel: string | null;
   bookmarks: BookmarkEntry[];
   history: HistoryEntry[];
+  notes: ResearchNote[];
   downloads: DownloadItemInfo[];
   find: FindState;
   mcpPort: number | null;
@@ -168,6 +182,11 @@ interface GlanceBridge {
   createTab(mode?: TabMode, url?: string, container?: TabContainer): Promise<string>;
   activateTab(id: string): Promise<void>;
   closeTab(id: string): Promise<void>;
+  pinTab(id: string): Promise<void>;
+  muteTab(id: string): Promise<void>;
+  duplicateTab(id: string): Promise<string>;
+  setSplitTab(id: string | null): Promise<void>;
+  savePageOffline(): Promise<string>;
   reopenTab(): Promise<void>;
   navigate(input: string): Promise<void>;
   back(): Promise<void>;
@@ -178,6 +197,7 @@ interface GlanceBridge {
   stopFind(): Promise<void>;
   showInFinder(savePath: string): Promise<void>;
   toggleShield(): Promise<void>;
+  toggleLowDataMode(): Promise<void>;
   toggleSiteShield(): Promise<void>;
   clearSiteData(): Promise<string>;
   toggleFingerprintShield(): Promise<void>;
@@ -191,7 +211,11 @@ interface GlanceBridge {
   setCaptionsEnabled(enabled: boolean): Promise<void>;
   summarizeCaptions(): Promise<string>;
   toggleBookmark(): Promise<void>;
+  removeBookmark(url: string): Promise<void>;
+  removeHistoryItem(url: string): Promise<void>;
   clearHistory(): Promise<void>;
+  addNote(title: string, content: string, sourceUrl: string): Promise<ResearchNote>;
+  deleteNote(id: string): Promise<void>;
   setSleepMinutes(minutes: number): Promise<void>;
   setPanelOpen(open: boolean): Promise<void>;
   setFindOpen(open: boolean): Promise<void>;
@@ -221,6 +245,7 @@ interface GlanceBridge {
   onTogglePanel(listener: () => void): () => void;
   onOpenFind(listener: () => void): () => void;
   onOpenHistory(listener: () => void): () => void;
+  onAiStream(listener: (partialText: string) => void): () => void;
 }
 
 declare global {
@@ -245,6 +270,8 @@ const urlInput = $<HTMLInputElement>('url-input');
 const shieldBtn = $<HTMLButtonElement>('shield-btn');
 const shieldCount = $<HTMLSpanElement>('shield-count');
 const bookmarkBtn = $<HTMLButtonElement>('bookmark-btn');
+const splitBtn = $<HTMLButtonElement>('split-btn');
+const saveOfflineBtn = $<HTMLButtonElement>('save-offline-btn');
 const captionsBtn = $<HTMLButtonElement>('captions-btn');
 const voiceBtn = $<HTMLButtonElement>('voice-btn');
 const historyBtn = $<HTMLButtonElement>('history-btn');
@@ -306,6 +333,7 @@ const historyList = $<HTMLDivElement>('history-list');
 const clearHistoryBtn = $<HTMLButtonElement>('clear-history-btn');
 const downloadsHeader = $<HTMLDivElement>('downloads-header');
 const downloadsList = $<HTMLDivElement>('downloads-list');
+const notesList = $<HTMLDivElement>('notes-list');
 
 const aiProviderSelect = $<HTMLSelectElement>('ai-provider-select');
 const keyForm = $<HTMLFormElement>('key-form');
@@ -315,6 +343,7 @@ const clearKeyBtn = $<HTMLButtonElement>('clear-key-btn');
 const keyStatus = $<HTMLDivElement>('key-status');
 const engineSelect = $<HTMLSelectElement>('engine-select');
 const globalShieldBtn = $<HTMLButtonElement>('global-shield-btn');
+const lowDataBtn = $<HTMLButtonElement>('low-data-btn');
 const fpShieldBtn = $<HTMLButtonElement>('fp-shield-btn');
 const siteShieldBtn = $<HTMLButtonElement>('site-shield-btn');
 const clearSiteBtn = $<HTMLButtonElement>('clear-site-btn');
@@ -465,6 +494,18 @@ function fillAssistantBubble(bubble: HTMLDivElement, res: ResearchAnswer): void 
   meta.className = 'bubble-meta row-between';
   const metaText = document.createElement('span');
   metaText.textContent = `${res.model} · ${res.tokens} tokens · ${res.redactedCount} PII masked`;
+  const btnGroup = document.createElement('div');
+  btnGroup.className = 'row-actions';
+  const saveNoteBtn = document.createElement('button');
+  saveNoteBtn.type = 'button';
+  saveNoteBtn.className = 'copy-btn';
+  saveNoteBtn.textContent = 'Save Note';
+  saveNoteBtn.addEventListener('click', async () => {
+    const activeUrl = latestState?.tabs.find((t) => t.id === latestState?.activeTabId)?.url ?? '';
+    const title = res.sources[0]?.title || 'AI Research Note';
+    await window.glance.addNote(title, res.answer, activeUrl);
+    saveNoteBtn.textContent = 'Saved';
+  });
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'copy-btn';
@@ -476,7 +517,8 @@ function fillAssistantBubble(bubble: HTMLDivElement, res: ResearchAnswer): void 
       copyBtn.textContent = 'Copy';
     }, 1200);
   });
-  meta.append(metaText, copyBtn);
+  btnGroup.append(saveNoteBtn, copyBtn);
+  meta.append(metaText, btnGroup);
   bubble.appendChild(meta);
 
   renderMarkdownInto(bubble, res.answer);
@@ -536,13 +578,22 @@ function renderLibrary(state: BrowserState): void {
     bookmarksList.appendChild(empty);
   } else {
     for (const item of bm) {
+      const row = document.createElement('div');
+      row.className = 'lib-row';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'lib-item';
       btn.textContent = item.title || item.url;
       btn.title = item.url;
       btn.addEventListener('click', () => void window.glance.createTab('normal', item.url));
-      bookmarksList.appendChild(btn);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'lib-del';
+      del.textContent = '×';
+      del.title = 'Remove bookmark';
+      del.addEventListener('click', () => void window.glance.removeBookmark(item.url));
+      row.append(btn, del);
+      bookmarksList.appendChild(row);
     }
   }
 
@@ -554,13 +605,50 @@ function renderLibrary(state: BrowserState): void {
     historyList.appendChild(empty);
   } else {
     for (const item of hist.slice(0, 35)) {
+      const row = document.createElement('div');
+      row.className = 'lib-row';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'lib-item';
       btn.textContent = item.title || item.url;
       btn.title = item.url;
       btn.addEventListener('click', () => void window.glance.createTab('normal', item.url));
-      historyList.appendChild(btn);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'lib-del';
+      del.textContent = '×';
+      del.title = 'Delete from history';
+      del.addEventListener('click', () => void window.glance.removeHistoryItem(item.url));
+      row.append(btn, del);
+      historyList.appendChild(row);
+    }
+  }
+
+  notesList.replaceChildren();
+  if (state.notes.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'muted';
+    empty.textContent = 'No saved notes yet — click "Save Note" on any AI answer.';
+    notesList.appendChild(empty);
+  } else {
+    for (const note of state.notes.slice(0, 20)) {
+      const row = document.createElement('div');
+      row.className = 'lib-row';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lib-item';
+      btn.textContent = `${note.title}: ${note.content.slice(0, 50)}`;
+      btn.title = note.content;
+      btn.addEventListener('click', () => {
+        if (note.sourceUrl) void window.glance.createTab('normal', note.sourceUrl);
+      });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'lib-del';
+      del.textContent = '×';
+      del.addEventListener('click', () => void window.glance.deleteNote(note.id));
+      row.append(btn, del);
+      notesList.appendChild(row);
     }
   }
 
@@ -592,8 +680,12 @@ function render(state: BrowserState): void {
       (tab.id === state.activeTabId ? ' active' : '') +
       (tab.mode === 'private' ? ' private' : '') +
       (tab.mode === 'agent' ? ' agent' : '') +
+      (tab.isPinned ? ' pinned' : '') +
+      (tab.isSplit ? ' split' : '') +
       (tab.isSleeping ? ' sleeping' : '');
+    el.title = `${tab.title} (Double-click to ${tab.isPinned ? 'unpin' : 'pin'})`;
     el.addEventListener('click', () => void window.glance.activateTab(tab.id));
+    el.addEventListener('dblclick', () => void window.glance.pinTab(tab.id));
 
     if (tab.favicon && !tab.isSleeping && tab.mode === 'normal') {
       const img = document.createElement('img');
@@ -607,7 +699,8 @@ function render(state: BrowserState): void {
 
     const title = document.createElement('span');
     title.className = 'tab-title';
-    title.textContent = tab.isLoading ? `Loading…` : tab.title;
+    const prefix = `${tab.isPinned ? '📌 ' : ''}${tab.isMuted ? '🔇 ' : ''}`;
+    title.textContent = prefix + (tab.isLoading ? `Loading…` : tab.title);
     if (tab.mode === 'normal' && tab.container !== 'default') {
       const dot = document.createElement('span');
       dot.className = `container-badge container-${tab.container}`;
@@ -661,6 +754,7 @@ function render(state: BrowserState): void {
         ? 'Not secure (unencrypted HTTP)'
         : 'Internal Glance page';
 
+  splitBtn.classList.toggle('active', Boolean(state.splitTabId));
   captionsBtn.classList.toggle('active', state.voice.captionsOn);
   captionBar.classList.toggle('hidden', !state.voice.captionsOn);
   if (state.voice.lastCaption) captionText.textContent = state.voice.lastCaption;
@@ -777,6 +871,7 @@ function render(state: BrowserState): void {
   engineSelect.value = state.searchEngine;
   sleepSelect.value = String(state.resources.sleepMinutes);
   globalShieldBtn.textContent = state.shieldEnabled ? 'Global Shield: On' : 'Global Shield: Off';
+  lowDataBtn.textContent = state.lowDataMode ? 'Low-Data: On' : 'Low-Data: Off';
   fpShieldBtn.textContent = state.fingerprintShield ? 'Fingerprint Shield: On' : 'Fingerprint Shield: Off';
   siteShieldBtn.textContent = state.activeSiteAllowed ? 'This site: Allowed' : 'This site: Protected';
   if (document.activeElement !== proxyInput) {
@@ -835,6 +930,29 @@ fwdBtn.addEventListener('click', () => void window.glance.forward());
 reloadBtn.addEventListener('click', () => void window.glance.reload());
 shieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 bookmarkBtn.addEventListener('click', () => void window.glance.toggleBookmark());
+splitBtn.addEventListener('click', () => {
+  if (!latestState) return;
+  if (latestState.splitTabId) {
+    void window.glance.setSplitTab(null);
+    return;
+  }
+  const other = latestState.tabs.find((t) => t.id !== latestState?.activeTabId);
+  if (other) {
+    void window.glance.setSplitTab(other.id);
+  }
+});
+saveOfflineBtn.addEventListener('click', async () => {
+  saveOfflineBtn.textContent = 'Saving…';
+  try {
+    await window.glance.savePageOffline();
+    saveOfflineBtn.textContent = 'Saved';
+  } catch {
+    saveOfflineBtn.textContent = 'Failed';
+  }
+  setTimeout(() => {
+    saveOfflineBtn.textContent = 'Save';
+  }, 1500);
+});
 captionsBtn.addEventListener('click', () => {
   void window.glance.setCaptionsEnabled(!(latestState?.voice.captionsOn ?? false));
 });
@@ -962,10 +1080,13 @@ previewBtn.addEventListener('click', async () => {
   }
 });
 
+let activeStreamBubble: HTMLDivElement | null = null;
+
 async function runChatQuery(question: string | null): Promise<void> {
   const display = question ?? 'Summarize this page';
   addUserBubble(display);
   const bubble = addAssistantPlaceholder('Thinking…');
+  activeStreamBubble = bubble;
   try {
     let res: ResearchAnswer;
     if (compareTabsMode && question) {
@@ -974,10 +1095,12 @@ async function runChatQuery(question: string | null): Promise<void> {
     } else {
       res = await window.glance.askPage(question, chatHistory);
     }
+    activeStreamBubble = null;
     fillAssistantBubble(bubble, res);
     chatHistory.push({ role: 'user', text: display }, { role: 'assistant', text: res.answer });
     if (chatHistory.length > 12) chatHistory.splice(0, chatHistory.length - 12);
   } catch (err) {
+    activeStreamBubble = null;
     bubble.textContent = err instanceof Error ? err.message : String(err);
   }
 }
@@ -1080,6 +1203,7 @@ engineSelect.addEventListener('change', () => {
   void window.glance.setSearchEngine(v === 'google' || v === 'duckduckgo' ? v : 'brave');
 });
 globalShieldBtn.addEventListener('click', () => void window.glance.toggleShield());
+lowDataBtn.addEventListener('click', () => void window.glance.toggleLowDataMode());
 fpShieldBtn.addEventListener('click', () => void window.glance.toggleFingerprintShield());
 siteShieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 clearSiteBtn.addEventListener('click', async () => {
@@ -1240,6 +1364,12 @@ window.glance.onOpenFind(() => {
   findInput.select();
 });
 window.glance.onOpenHistory(() => openPane('library'));
+window.glance.onAiStream((partialText) => {
+  if (!activeStreamBubble) return;
+  activeStreamBubble.replaceChildren();
+  renderMarkdownInto(activeStreamBubble, partialText);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+});
 window.glance.onStateChange(render);
 void window.glance.getState().then(render);
 

@@ -19,6 +19,9 @@ export interface TabInfo {
   canGoForward: boolean;
   isLoading: boolean;
   isSleeping: boolean;
+  isPinned: boolean;
+  isMuted: boolean;
+  isSplit: boolean;
   blockedCount: number;
   blockedDomains: string[];
   popupsBlocked: number;
@@ -144,6 +147,14 @@ export interface HistoryEntry {
   visitedAt: number;
 }
 
+export interface ResearchNote {
+  id: string;
+  title: string;
+  content: string;
+  sourceUrl: string;
+  createdAt: number;
+}
+
 export interface AgentDashboardState {
   runs: AgentRunState[];
   selectedRunId: string | null;
@@ -168,9 +179,11 @@ export interface CliBridgeStatus {
 export interface BrowserState {
   tabs: TabInfo[];
   activeTabId: string | null;
+  splitTabId: string | null;
   searchEngine: SearchEngine;
   aiProvider: AiProviderMode;
   shieldEnabled: boolean;
+  lowDataMode: boolean;
   fingerprintShield: boolean;
   proxyRule: string;
   activeSiteAllowed: boolean;
@@ -179,6 +192,7 @@ export interface BrowserState {
   localAiModel: string | null;
   bookmarks: BookmarkEntry[];
   history: HistoryEntry[];
+  notes: ResearchNote[];
   downloads: DownloadItemInfo[];
   find: FindState;
   mcpPort: number | null;

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, clipboard, Menu, session, WebContents, WebContentsView } from 'electron';
@@ -10,6 +11,7 @@ import {
   DownloadItemInfo,
   FindState,
   HistoryEntry,
+  ResearchNote,
   ResourceSummary,
   TabContainer,
   TabInfo,
@@ -39,6 +41,7 @@ interface ManagedTab {
   savedTitle: string;
   favicon: string | null;
   isSleeping: boolean;
+  isPinned: boolean;
   lastActiveAt: number;
   blockedCount: number;
   blockedDomains: string[];
@@ -88,6 +91,8 @@ export class TabManager {
   private readonly downloads: DownloadItemInfo[] = [];
   private readonly homeFileUrl: string;
   private activeTabId: string | null = null;
+  private splitTabId: string | null = null;
+  private sessionTimer: NodeJS.Timeout | null = null;
   private searchEngine: SearchEngine;
   private findState: FindState = { active: false, matches: 0, activeMatch: 0 };
   private counter = 0;
@@ -106,11 +111,13 @@ export class TabManager {
     hasApiKey: boolean;
     localAiModel: string | null;
     aiProvider: AiProviderMode;
+    lowDataMode: boolean;
     fingerprintShield: boolean;
     proxyRule: string;
     agents: { runs: AgentRunState[]; selectedRunId: string | null };
     bookmarks: BookmarkEntry[];
     history: HistoryEntry[];
+    notes: ResearchNote[];
     mcpPort: number | null;
     cli: CliBridgeStatus;
     voice: VoiceStatus;
@@ -118,11 +125,13 @@ export class TabManager {
     hasApiKey: false,
     localAiModel: null,
     aiProvider: 'local',
+    lowDataMode: false,
     fingerprintShield: true,
     proxyRule: 'direct',
     agents: { runs: [], selectedRunId: null },
     bookmarks: [],
     history: [],
+    notes: [],
     mcpPort: null,
     cli: { port: null, paused: false, totalCalls: 0, activeTabId: null, recentEvents: [] },
     voice: { isSpeaking: false, whisperAvailable: false, captionsOn: false, lastCaption: '', lastResponse: '' },
@@ -158,11 +167,13 @@ export class TabManager {
       hasApiKey: boolean;
       localAiModel: string | null;
       aiProvider: AiProviderMode;
+      lowDataMode: boolean;
       fingerprintShield: boolean;
       proxyRule: string;
       agents: { runs: AgentRunState[]; selectedRunId: string | null };
       bookmarks: BookmarkEntry[];
       history: HistoryEntry[];
+      notes: ResearchNote[];
       mcpPort: number | null;
       cli: CliBridgeStatus;
       voice: VoiceStatus;
@@ -186,6 +197,7 @@ export class TabManager {
       savedTitle: mode === 'private' ? 'Private Tab' : mode === 'agent' ? 'Agent Tab' : 'New Tab',
       favicon: null,
       isSleeping: false,
+      isPinned: false,
       lastActiveAt: Date.now(),
       blockedCount: 0,
       blockedDomains: [],
@@ -214,7 +226,9 @@ export class TabManager {
       const prev = this.tabs.get(this.activeTabId);
       if (prev) {
         prev.lastActiveAt = Date.now();
-        if (prev.view) this.win.contentView.removeChildView(prev.view);
+        if (prev.view && prev.id !== this.splitTabId) {
+          this.win.contentView.removeChildView(prev.view);
+        }
       }
     }
 
@@ -226,10 +240,142 @@ export class TabManager {
 
     next.lastActiveAt = Date.now();
     this.activeTabId = id;
+    if (this.splitTabId === id) this.splitTabId = null;
     this.findState = { active: false, matches: 0, activeMatch: 0 };
     this.win.contentView.addChildView(next.view);
-    next.view.setBounds(this.getContentRect());
+    this.layout();
+    this.scheduleSaveSession();
     this.onChanged();
+  }
+
+  togglePin(id: string): void {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.mode !== 'normal') return;
+    tab.isPinned = !tab.isPinned;
+    // Keep pinned tabs grouped on the left
+    this.order.sort((a, b) => Number(Boolean(this.tabs.get(b)?.isPinned)) - Number(Boolean(this.tabs.get(a)?.isPinned)));
+    this.scheduleSaveSession();
+    this.onChanged();
+  }
+
+  toggleMute(id: string): void {
+    const wc = this.getWebContents(id);
+    if (!wc) return;
+    wc.setAudioMuted(!wc.isAudioMuted());
+    this.onChanged();
+  }
+
+  duplicateTab(id: string): string {
+    const tab = this.tabs.get(id);
+    if (!tab) return '';
+    const url = tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents.getURL() : tab.savedUrl;
+    const targetUrl = url && !url.startsWith(this.homeFileUrl) ? url : undefined;
+    return this.create(targetUrl, tab.mode === 'agent' ? 'normal' : tab.mode, tab.container);
+  }
+
+  setSplitTab(id: string | null): void {
+    if (this.splitTabId) {
+      const oldSplit = this.tabs.get(this.splitTabId);
+      if (oldSplit?.view && oldSplit.id !== this.activeTabId) {
+        this.win.contentView.removeChildView(oldSplit.view);
+      }
+    }
+
+    if (!id || id === this.splitTabId || id === this.activeTabId) {
+      this.splitTabId = null;
+      this.layout();
+      this.onChanged();
+      return;
+    }
+
+    const target = this.tabs.get(id);
+    if (!target) return;
+    if (target.isSleeping || !target.view) {
+      target.isSleeping = false;
+      target.view = this.createViewForTab(target);
+      this.loadInitialContent(target);
+    }
+    this.splitTabId = id;
+    this.win.contentView.addChildView(target.view);
+    this.layout();
+    this.onChanged();
+  }
+
+  async saveActivePageOffline(): Promise<string> {
+    const active = this.activeTab();
+    if (!active?.view || active.view.webContents.isDestroyed()) {
+      throw new Error('No active tab to save.');
+    }
+    const wc = active.view.webContents;
+    const rawTitle = (wc.getTitle() || 'glance-page').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 48);
+    const filename = sanitizeDownloadFilename(`${rawTitle || 'page'}.mhtml`);
+    const savePath = path.join(app.getPath('downloads'), filename);
+    await wc.savePage(savePath, 'MHTML');
+    const id = `dl-${++this.dlCounter}`;
+    this.downloads.unshift({
+      id,
+      filename,
+      savePath,
+      receivedBytes: fs.existsSync(savePath) ? fs.statSync(savePath).size : 0,
+      totalBytes: fs.existsSync(savePath) ? fs.statSync(savePath).size : 0,
+      state: 'completed',
+      isRisky: false,
+    });
+    this.onChanged();
+    return savePath;
+  }
+
+  private scheduleSaveSession(): void {
+    if (this.sessionTimer) clearTimeout(this.sessionTimer);
+    this.sessionTimer = setTimeout(() => this.saveSessionNow(), 400);
+  }
+
+  saveSessionNow(): void {
+    try {
+      const items = this.order
+        .map((id) => this.tabs.get(id))
+        .filter((t): t is ManagedTab => Boolean(t && t.mode === 'normal'))
+        .map((t) => {
+          const rawUrl = t.view && !t.view.webContents.isDestroyed() ? t.view.webContents.getURL() : t.savedUrl;
+          const url = rawUrl && !rawUrl.startsWith(this.homeFileUrl) && isSafeWebUrl(rawUrl) ? rawUrl : '';
+          return { url, container: t.container, isPinned: t.isPinned, isActive: t.id === this.activeTabId };
+        });
+      if (items.length === 0) return;
+      const filePath = path.join(app.getPath('userData'), 'glance-session.json');
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, JSON.stringify(items, null, 2), 'utf8');
+    } catch {
+      // ignore session write failure
+    }
+  }
+
+  restoreSession(): boolean {
+    try {
+      const filePath = path.join(app.getPath('userData'), 'glance-session.json');
+      if (!fs.existsSync(filePath)) return false;
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Array<{
+        url?: string;
+        container?: TabContainer;
+        isPinned?: boolean;
+        isActive?: boolean;
+      }>;
+      if (!Array.isArray(parsed) || parsed.length === 0) return false;
+      let activeToSelect: string | null = null;
+      for (const item of parsed.slice(0, 12)) {
+        const container: TabContainer =
+          item.container === 'work' || item.container === 'shopping' || item.container === 'research'
+            ? item.container
+            : 'default';
+        const id = this.create(item.url || undefined, 'normal', container);
+        const t = this.tabs.get(id);
+        if (t && item.isPinned) t.isPinned = true;
+        if (item.isActive) activeToSelect = id;
+      }
+      if (activeToSelect) this.activate(activeToSelect);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   sleep(id: string): void {
@@ -259,6 +405,7 @@ export class TabManager {
 
     const nextId = nextActiveTabId(this.order, id, this.activeTabId);
 
+    if (this.splitTabId === id) this.splitTabId = null;
     if (tab.view) {
       this.win.contentView.removeChildView(tab.view);
       tab.view.webContents.close();
@@ -276,6 +423,7 @@ export class TabManager {
       this.activeTabId = null;
       this.create(undefined, 'normal');
     }
+    this.scheduleSaveSession();
   }
 
   reopenClosedTab(): void {
@@ -284,9 +432,21 @@ export class TabManager {
   }
 
   layout(): void {
+    const rect = this.getContentRect();
     const active = this.activeTab();
+    const split = this.splitTabId ? this.tabs.get(this.splitTabId) : undefined;
+
+    if (active?.view && split?.view && split.id !== active.id) {
+      const gap = 6;
+      const leftW = Math.max(200, Math.floor((rect.width - gap) / 2));
+      const rightW = Math.max(200, rect.width - gap - leftW);
+      active.view.setBounds({ x: rect.x, y: rect.y, width: leftW, height: rect.height });
+      split.view.setBounds({ x: rect.x + leftW + gap, y: rect.y, width: rightW, height: rect.height });
+      return;
+    }
+
     if (active?.view) {
-      active.view.setBounds(this.getContentRect());
+      active.view.setBounds(rect);
     }
   }
 
@@ -523,7 +683,7 @@ export class TabManager {
       const wc = tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null;
       list.push({
         id: tab.id,
-        isActive: tab.id === this.activeTabId,
+        isActive: tab.id === this.activeTabId || tab.id === this.splitTabId || tab.isPinned,
         isAgent: tab.mode === 'agent',
         isAudible: wc ? wc.isCurrentlyAudible() : false,
         isSleeping: tab.isSleeping,
@@ -551,6 +711,9 @@ export class TabManager {
           canGoForward: false,
           isLoading: false,
           isSleeping: true,
+          isPinned: tab.isPinned,
+          isMuted: false,
+          isSplit: tab.id === this.splitTabId,
           blockedCount: tab.blockedCount,
           blockedDomains: [...tab.blockedDomains],
           popupsBlocked: tab.popupsBlocked,
@@ -580,6 +743,9 @@ export class TabManager {
         canGoForward: wc.navigationHistory.canGoForward(),
         isLoading: wc.isLoading(),
         isSleeping: false,
+        isPinned: tab.isPinned,
+        isMuted: wc.isAudioMuted(),
+        isSplit: tab.id === this.splitTabId,
         blockedCount: tab.blockedCount,
         blockedDomains: [...tab.blockedDomains],
         popupsBlocked: tab.popupsBlocked,
@@ -594,9 +760,11 @@ export class TabManager {
     return {
       tabs,
       activeTabId: this.activeTabId,
+      splitTabId: this.splitTabId,
       searchEngine: this.searchEngine,
       aiProvider: extra.aiProvider,
       shieldEnabled: this.shield.isEnabled(),
+      lowDataMode: extra.lowDataMode,
       fingerprintShield: extra.fingerprintShield,
       proxyRule: extra.proxyRule,
       activeSiteAllowed: this.shield.isSiteAllowed(activeUrl),
@@ -605,6 +773,7 @@ export class TabManager {
       localAiModel: extra.localAiModel,
       bookmarks: extra.bookmarks,
       history: extra.history,
+      notes: extra.notes,
       downloads: this.downloads.slice(0, 6),
       find: { ...this.findState },
       mcpPort: extra.mcpPort,
@@ -669,6 +838,7 @@ export class TabManager {
       if (tab.mode === 'normal' && isSafeWebUrl(url) && this.onVisit) {
         this.onVisit(url, wc.getTitle() || url);
       }
+      this.scheduleSaveSession();
       this.onChanged();
     });
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
