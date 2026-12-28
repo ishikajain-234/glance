@@ -123,9 +123,11 @@ export function pickOllamaModel(models: string[], task: AiTaskKind): string | nu
   if (chatModels.length === 0) return null;
 
   const preferredOrder =
-    task === 'research'
-      ? ['llama3.2:latest', 'llama3.2:3b', 'qwen2.5-coder', 'llama3.2', 'llama3']
-      : ['llama3.2:3b', 'llama3.2:latest', 'llama3.2', 'qwen2.5-coder', 'llama3'];
+    task === 'agent'
+      ? ['glance-agent', 'glance-ai', 'qwen2.5-coder', 'llama3.2:latest', 'llama3.2:3b', 'llama3']
+      : task === 'research'
+        ? ['glance-ai', 'glance-agent', 'llama3.2:latest', 'llama3.2:3b', 'qwen2.5-coder', 'llama3']
+        : ['glance-ai', 'llama3.2:3b', 'llama3.2:latest', 'qwen2.5-coder', 'llama3'];
 
   for (const prefix of preferredOrder) {
     const match = chatModels.find((m) => m.toLowerCase().startsWith(prefix));

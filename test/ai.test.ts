@@ -12,6 +12,7 @@ import {
   pickOllamaModel,
   selectModelForTask,
 } from '../src/main/ai';
+import { chunkText, cosineSimilarity } from '../src/main/embeddings';
 import { extractiveSummary, extractPdfTextFromBuffer, questionNeedsPageContext } from '../src/main/research';
 import { evaluateSeoReport } from '../src/main/seo';
 import { parseVoiceCommand, stripMarkdownForSpeech } from '../src/main/voice';
@@ -183,8 +184,14 @@ test('resolveQuickNavigation handles direct site commands without an LLM turn', 
 test('Ollama zero-key helpers select chat models and parse tool calls', () => {
   const models = ['nomic-embed-text:latest', 'qwen2.5-coder:7b', 'llama3.2:latest', 'llama3.2:3b'];
   assert.equal(pickOllamaModel(models, 'ask'), 'llama3.2:3b');
-  assert.equal(pickOllamaModel(models, 'agent'), 'llama3.2:3b');
+  assert.equal(pickOllamaModel(models, 'agent'), 'qwen2.5-coder:7b');
+  assert.equal(pickOllamaModel(['glance-ai:latest', 'glance-agent:latest', ...models], 'ask'), 'glance-ai:latest');
+  assert.equal(pickOllamaModel(['glance-ai:latest', 'glance-agent:latest', ...models], 'agent'), 'glance-agent:latest');
   assert.equal(pickOllamaModel(['nomic-embed-text:latest'], 'ask'), null);
+
+  assert.equal(cosineSimilarity([1, 0], [1, 0]), 1);
+  assert.equal(cosineSimilarity([1, 0], [0, 1]), 0);
+  assert.equal(chunkText('a'.repeat(1200), 600, 100).length >= 2, true);
 
   assert.equal(questionNeedsPageContext('what is recursion in javascript'), false);
   assert.equal(questionNeedsPageContext('summarize this page'), true);

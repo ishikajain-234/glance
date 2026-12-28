@@ -4,6 +4,7 @@ import { PDFParse } from 'pdf-parse';
 import type { AiProviderMode, ConsentPreview, ResearchAnswer } from '../shared/types';
 import { isSafeWebUrl } from '../shared/url';
 import { runGeminiTurn } from './ai';
+import { chunkText, rankChunksByQuery } from './embeddings';
 import {
   extractArticleWithReadability,
   formatSnapshot,
@@ -164,7 +165,11 @@ export async function askOrSummarizePage(params: {
   let redactedCount = 0;
   let pageBlock = '';
   if (wantPage) {
-    const maxText = params.question ? 2200 : 3200;
+    if (params.question && snap.text.length > 2600) {
+      const topChunks = await rankChunksByQuery(params.question, chunkText(snap.text, 600, 100), 4);
+      if (topChunks.length > 0) snap.text = topChunks.join('\n\n');
+    }
+    const maxText = params.question ? 2600 : 3600;
     const formatted = formatSnapshot(snap, maxText, 40);
     const redacted = redactPii(formatted);
     redactedCount = redacted.counts.emails + redacted.counts.phones + redacted.counts.cards;
