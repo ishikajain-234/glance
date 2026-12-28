@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanHistoryUrl, filterLibraryItems, recordHistoryItem, toggleBookmarkItem } from '../src/main/library';
-import { isAuthorizedBridgeRequest } from '../src/main/mcp-bridge';
+import { isAllowedLocalHost, isAuthorizedBridgeRequest } from '../src/main/mcp-bridge';
 import { buildLocalSuggestions } from '../src/main/suggest';
 import { parseCliArgs } from '../src/cli/glance-cli';
 
@@ -40,6 +40,9 @@ test('isAuthorizedBridgeRequest enforces exact bearer token', () => {
   assert.equal(isAuthorizedBridgeRequest('Bearer secret123', 'secret123'), true);
   assert.equal(isAuthorizedBridgeRequest('Bearer wrong', 'secret123'), false);
   assert.equal(isAuthorizedBridgeRequest(undefined, 'secret123'), false);
+  assert.equal(isAllowedLocalHost('127.0.0.1:4567', 4567), true);
+  assert.equal(isAllowedLocalHost('localhost:4567', 4567), true);
+  assert.equal(isAllowedLocalHost('evil.com:4567', 4567), false);
 });
 
 test('buildLocalSuggestions ranks tabs, bookmarks, and history without duplicates', () => {

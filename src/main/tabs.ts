@@ -50,6 +50,12 @@ interface ManagedTab {
   consoleLogs: string[];
 }
 
+export function sanitizeDownloadFilename(rawName: string): string {
+  const base = path.basename(rawName.replace(/\\/g, '/').trim());
+  if (!base || base === '.' || base === '..') return 'download';
+  return base;
+}
+
 export function partitionForTab(
   id: string,
   mode: TabMode,
@@ -702,7 +708,7 @@ export class TabManager {
   private installDownloads(ses: Electron.Session): void {
     ses.on('will-download', (_event, item) => {
       const id = `dl-${++this.dlCounter}`;
-      const filename = item.getFilename();
+      const filename = sanitizeDownloadFilename(item.getFilename());
       const savePath = path.join(app.getPath('downloads'), filename);
       item.setSavePath(savePath);
 
@@ -790,6 +796,7 @@ export class TabManager {
   }
 
   private preconnectSearch(ses: Electron.Session): void {
+    if (this.proxyRule && this.proxyRule !== 'direct') return;
     try {
       ses.preconnect({ url: searchOrigin(this.searchEngine), numSockets: 2 });
     } catch {

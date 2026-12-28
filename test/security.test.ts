@@ -73,9 +73,10 @@ test('parseProxyConfig validates direct, tor, and proxy URLs safely', () => {
   assert.throws(() => parseProxyConfig('not a valid proxy'));
 });
 
-test('buildFingerprintDefenseScript emits deterministic canvas, WebGL, and CPU/RAM normalization', () => {
+test('buildFingerprintDefenseScript emits deterministic canvas, WebGL, iframe, and CPU/RAM normalization', () => {
   const script = buildFingerprintDefenseScript(2);
   assert.equal(script.includes('hardwareConcurrency'), true);
   assert.equal(script.includes('0x9245'), true);
   assert.equal(script.includes('toDataURL'), true);
+  assert.equal(script.includes('HTMLIFrameElement'), true);
 });

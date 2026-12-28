@@ -44,6 +44,14 @@ export function isAuthorizedBridgeRequest(
   return authHeader === `Bearer ${expectedToken}`;
 }
 
+/**
+ * Pure Host header check preventing DNS rebinding against the localhost bridge.
+ */
+export function isAllowedLocalHost(hostHeader: string | undefined, port: number | null): boolean {
+  if (!hostHeader || port === null) return false;
+  return hostHeader === `127.0.0.1:${port}` || hostHeader === `localhost:${port}`;
+}
+
 export class McpBridgeServer {
   private server: http.Server | null = null;
   private port: number | null = null;
@@ -126,8 +134,13 @@ export class McpBridgeServer {
       res.end(JSON.stringify(payload));
     };
 
+    if (!isAllowedLocalHost(req.headers.host, this.port)) {
+      send(403, { error: 'Forbidden host' });
+      return;
+    }
+
     if (req.method === 'GET' && req.url === '/health') {
-      send(200, { ok: true, pid: process.pid, paused: this.paused, totalCalls: this.totalCalls });
+      send(200, { ok: true, paused: this.paused });
       return;
     }
 
@@ -186,7 +199,11 @@ export class McpBridgeServer {
     args: Record<string, unknown>
   ): Promise<{ tabId: string | null; text: string; summary: string; imageBase64?: string }> {
     if (name === 'list_tabs' || name === 'tabs') {
-      const tabs = this.target.listTabsSummary();
+      const tabs = this.target.listTabsSummary().map((t) =>
+        t.mode === 'agent'
+          ? t
+          : { id: t.id, title: '[Protected user tab]', url: '(isolated)', mode: t.mode, active: t.active }
+      );
       return {
         tabId: null,
         text: JSON.stringify(tabs, null, 2),

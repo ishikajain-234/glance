@@ -9,6 +9,9 @@ interface ElementRect {
 }
 
 async function locateRef(wc: WebContents, ref: number): Promise<ElementRect> {
+  if (!Number.isInteger(ref) || ref <= 0) {
+    return { found: false, x: 0, y: 0, isTextInput: false };
+  }
   const script = `(() => {
     const el = document.querySelector('[data-glance-ref="${ref}"]');
     if (!el) return { found: false, x: 0, y: 0, isTextInput: false };
@@ -90,6 +93,9 @@ export async function selectOptionRef(
   ref: number,
   value: string
 ): Promise<string> {
+  if (!Number.isInteger(ref) || ref <= 0) {
+    return `Invalid element ref [${ref}].`;
+  }
   const safeVal = JSON.stringify(value);
   const ok = (await wc.executeJavaScript(`(() => {
     const el = document.querySelector('[data-glance-ref="${ref}"]');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextActiveTabId, partitionForTab } from '../src/main/tabs';
+import { nextActiveTabId, partitionForTab, sanitizeDownloadFilename } from '../src/main/tabs';
 
 test('partitionForTab isolates private, agent, and named containers', () => {
   assert.equal(partitionForTab('tab-1', 'normal'), 'persist:main');
@@ -16,4 +16,11 @@ test('nextActiveTabId picks adjacent tab when closing active tab', () => {
   assert.equal(nextActiveTabId(order, 't3', 't3'), 't2');
   assert.equal(nextActiveTabId(order, 't1', 't2'), 't2');
   assert.equal(nextActiveTabId(['t1'], 't1', 't1'), null);
+});
+
+test('sanitizeDownloadFilename strips directory traversal paths cleanly', () => {
+  assert.equal(sanitizeDownloadFilename('../../.ssh/authorized_keys'), 'authorized_keys');
+  assert.equal(sanitizeDownloadFilename('..\\..\\evil.sh'), 'evil.sh');
+  assert.equal(sanitizeDownloadFilename('..'), 'download');
+  assert.equal(sanitizeDownloadFilename('report.pdf'), 'report.pdf');
 });

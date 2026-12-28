@@ -165,7 +165,7 @@ export function installWebContentsGuards(
       event.preventDefault();
     });
 
-    contents.on('will-navigate', (event, targetUrl) => {
+    const guardTargetUrl = (event: Electron.Event, targetUrl: string) => {
       const currentUrl = contents.getURL();
       const isShell = isTrustedShellSender(currentUrl, shellUrls);
 
@@ -180,7 +180,9 @@ export function installWebContentsGuards(
         event.preventDefault();
         onPopupBlocked?.(contents.id, targetUrl);
       }
-    });
+    };
+    contents.on('will-navigate', guardTargetUrl);
+    contents.on('will-redirect', guardTargetUrl);
 
     contents.setWindowOpenHandler(({ url, features }) => {
       const isAllowedTarget = url === 'about:blank' || isSafeWebUrl(url);
