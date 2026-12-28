@@ -5,6 +5,7 @@
 import type { SearchEngine } from './url';
 
 export type TabMode = 'normal' | 'private' | 'agent';
+export type TabContainer = 'default' | 'work' | 'shopping' | 'research';
 export type AiProviderMode = 'local' | 'auto' | 'gemini';
 
 export interface TabInfo {
@@ -13,6 +14,7 @@ export interface TabInfo {
   url: string;
   favicon: string | null;
   mode: TabMode;
+  container: TabContainer;
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
@@ -169,6 +171,8 @@ export interface BrowserState {
   searchEngine: SearchEngine;
   aiProvider: AiProviderMode;
   shieldEnabled: boolean;
+  fingerprintShield: boolean;
+  proxyRule: string;
   activeSiteAllowed: boolean;
   totalBlocked: number;
   hasApiKey: boolean;

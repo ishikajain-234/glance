@@ -1,6 +1,7 @@
 import { computeAudioRms, isSpeechRms } from './voice-vad.js';
 
 type TabMode = 'normal' | 'private' | 'agent';
+type TabContainer = 'default' | 'work' | 'shopping' | 'research';
 type SearchEngine = 'brave' | 'duckduckgo' | 'google';
 type AiProviderMode = 'local' | 'auto' | 'gemini';
 
@@ -10,6 +11,7 @@ interface TabInfo {
   url: string;
   favicon: string | null;
   mode: TabMode;
+  container: TabContainer;
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
@@ -142,6 +144,8 @@ interface BrowserState {
   searchEngine: SearchEngine;
   aiProvider: AiProviderMode;
   shieldEnabled: boolean;
+  fingerprintShield: boolean;
+  proxyRule: string;
   activeSiteAllowed: boolean;
   totalBlocked: number;
   hasApiKey: boolean;
@@ -161,7 +165,7 @@ interface BrowserState {
 }
 
 interface GlanceBridge {
-  createTab(mode?: TabMode, url?: string): Promise<string>;
+  createTab(mode?: TabMode, url?: string, container?: TabContainer): Promise<string>;
   activateTab(id: string): Promise<void>;
   closeTab(id: string): Promise<void>;
   reopenTab(): Promise<void>;
@@ -176,6 +180,8 @@ interface GlanceBridge {
   toggleShield(): Promise<void>;
   toggleSiteShield(): Promise<void>;
   clearSiteData(): Promise<string>;
+  toggleFingerprintShield(): Promise<void>;
+  setProxyRule(rule: string): Promise<{ rule: string; label: string }>;
   analyzeSeo(): Promise<SeoReport>;
   suggestSeo(report: SeoReport): Promise<{ model: string; text: string }>;
   voiceCommand(transcript: string, speak?: boolean): Promise<{ reply: string; openPane?: string }>;
@@ -228,6 +234,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const tabList = $<HTMLDivElement>('tab-list');
 const newTabBtn = $<HTMLButtonElement>('new-tab-btn');
 const newPrivateBtn = $<HTMLButtonElement>('new-private-btn');
+const newContainerSelect = $<HTMLSelectElement>('new-container-select');
 const backBtn = $<HTMLButtonElement>('back-btn');
 const fwdBtn = $<HTMLButtonElement>('fwd-btn');
 const reloadBtn = $<HTMLButtonElement>('reload-btn');
@@ -308,10 +315,16 @@ const clearKeyBtn = $<HTMLButtonElement>('clear-key-btn');
 const keyStatus = $<HTMLDivElement>('key-status');
 const engineSelect = $<HTMLSelectElement>('engine-select');
 const globalShieldBtn = $<HTMLButtonElement>('global-shield-btn');
+const fpShieldBtn = $<HTMLButtonElement>('fp-shield-btn');
 const siteShieldBtn = $<HTMLButtonElement>('site-shield-btn');
 const clearSiteBtn = $<HTMLButtonElement>('clear-site-btn');
 const privacyStats = $<HTMLDivElement>('privacy-stats');
 const siteSecurityInfo = $<HTMLDivElement>('site-security-info');
+const proxyForm = $<HTMLFormElement>('proxy-form');
+const proxyInput = $<HTMLInputElement>('proxy-input');
+const proxyDirectBtn = $<HTMLButtonElement>('proxy-direct-btn');
+const proxyTorBtn = $<HTMLButtonElement>('proxy-tor-btn');
+const proxyStatus = $<HTMLDivElement>('proxy-status');
 const sleepSelect = $<HTMLSelectElement>('sleep-select');
 const resourceStats = $<HTMLDivElement>('resource-stats');
 const mcpStatus = $<HTMLDivElement>('mcp-status');
@@ -595,6 +608,12 @@ function render(state: BrowserState): void {
     const title = document.createElement('span');
     title.className = 'tab-title';
     title.textContent = tab.isLoading ? `Loading…` : tab.title;
+    if (tab.mode === 'normal' && tab.container !== 'default') {
+      const dot = document.createElement('span');
+      dot.className = `container-badge container-${tab.container}`;
+      dot.title = `${tab.container} container (isolated cookies)`;
+      el.appendChild(dot);
+    }
     el.appendChild(title);
 
     const close = document.createElement('button');
@@ -758,7 +777,15 @@ function render(state: BrowserState): void {
   engineSelect.value = state.searchEngine;
   sleepSelect.value = String(state.resources.sleepMinutes);
   globalShieldBtn.textContent = state.shieldEnabled ? 'Global Shield: On' : 'Global Shield: Off';
+  fpShieldBtn.textContent = state.fingerprintShield ? 'Fingerprint Shield: On' : 'Fingerprint Shield: Off';
   siteShieldBtn.textContent = state.activeSiteAllowed ? 'This site: Allowed' : 'This site: Protected';
+  if (document.activeElement !== proxyInput) {
+    proxyInput.value = state.proxyRule === 'direct' ? '' : state.proxyRule;
+  }
+  proxyStatus.textContent =
+    state.proxyRule === 'direct'
+      ? 'Active route: Direct (No proxy)'
+      : `Active route: ${state.proxyRule} (localhost direct)`;
   const blockedDomainsText =
     active && active.blockedDomains.length > 0
       ? ` (${active.blockedDomains.slice(0, 4).join(', ')})`
@@ -796,6 +823,13 @@ function render(state: BrowserState): void {
 // Navigation & Toolbar events
 newTabBtn.addEventListener('click', () => void window.glance.createTab('normal'));
 newPrivateBtn.addEventListener('click', () => void window.glance.createTab('private'));
+newContainerSelect.addEventListener('change', () => {
+  const v = newContainerSelect.value;
+  if (v === 'work' || v === 'shopping' || v === 'research') {
+    void window.glance.createTab('normal', undefined, v);
+  }
+  newContainerSelect.value = '';
+});
 backBtn.addEventListener('click', () => void window.glance.back());
 fwdBtn.addEventListener('click', () => void window.glance.forward());
 reloadBtn.addEventListener('click', () => void window.glance.reload());
@@ -1046,11 +1080,28 @@ engineSelect.addEventListener('change', () => {
   void window.glance.setSearchEngine(v === 'google' || v === 'duckduckgo' ? v : 'brave');
 });
 globalShieldBtn.addEventListener('click', () => void window.glance.toggleShield());
+fpShieldBtn.addEventListener('click', () => void window.glance.toggleFingerprintShield());
 siteShieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 clearSiteBtn.addEventListener('click', async () => {
   const cleared = await window.glance.clearSiteData();
   siteSecurityInfo.textContent = cleared ? `Cleared cookies & storage for ${cleared}` : 'Open an http(s) site first.';
 });
+
+async function applyProxyInput(rule: string): Promise<void> {
+  try {
+    const res = await window.glance.setProxyRule(rule);
+    proxyStatus.textContent = `Active route: ${res.label}`;
+  } catch (err) {
+    proxyStatus.textContent = err instanceof Error ? err.message : String(err);
+  }
+}
+
+proxyForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void applyProxyInput(proxyInput.value || 'direct');
+});
+proxyDirectBtn.addEventListener('click', () => void applyProxyInput('direct'));
+proxyTorBtn.addEventListener('click', () => void applyProxyInput('tor'));
 
 // SEO Audit
 let latestSeoReport: SeoReport | null = null;

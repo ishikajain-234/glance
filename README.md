@@ -15,7 +15,8 @@ Glance combines a clean, distraction-free browsing experience with built-in trac
 2. **Privacy & Security**
    - Network-level third-party tracker blocker (`webRequest.onBeforeRequest` + `data/trackers.txt`) showing per-tab blocked domains, inline Omnibar Shield counter, global toggle, and per-site override + 1-click **Clear Site Data**.
    - Strict `certificate-error` TLS validation (never bypasses invalid certs), `HTTPS`/`HTTP` Omnibar indicator, intrusive pop-up burst limiter & counter, risky executable download warning (`.dmg`/`.pkg`/`.sh`/`.exe`), and deny-by-default permissions with per-tab blocked permission tracking.
-   - Global `app.enableSandbox()`, zero preload and zero Node access on web tabs, strict shell CSP, navigation guards, IPC sender validation, PII redaction, Consent Preview, and macOS Keychain encryption (`safeStorage`).
+   - **Browser Fingerprint Defense**, **Named Cookie Containers** (`Work`, `Shopping`, `Research`), and **Proxy / Tor SOCKS5 Switching** (`ses.setProxy` with `<local>` bypass for local Ollama).
+   - Global `app.enableSandbox()`, zero preload privileges on web tabs, strict shell CSP, navigation guards, IPC sender validation, PII redaction, Consent Preview, and macOS Keychain encryption (`safeStorage`).
 3. **Resource Management**
    - Automatic idle tab sleeping (`wc.close()`), measuring real RAM freed via `app.getAppMetrics()`.
 4. **Zero-Key Local AI, Multi-Tab Research & CLI-Agent-First Architecture**

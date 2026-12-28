@@ -11,6 +11,7 @@ import {
   FindState,
   HistoryEntry,
   ResourceSummary,
+  TabContainer,
   TabInfo,
   TabMode,
   VoiceStatus,
@@ -24,12 +25,14 @@ import {
   toUrl,
 } from '../shared/url';
 import type { PrivacyShield } from './privacy';
+import { applyProxyToSession } from './proxy';
 import type { SleepCandidate } from './resources';
 import { hardenSession, webTabPreferences } from './security';
 
 interface ManagedTab {
   id: string;
   mode: TabMode;
+  container: TabContainer;
   partition: string;
   view: WebContentsView | null;
   savedUrl: string;
@@ -47,9 +50,14 @@ interface ManagedTab {
   consoleLogs: string[];
 }
 
-export function partitionForTab(id: string, mode: TabMode): string {
+export function partitionForTab(
+  id: string,
+  mode: TabMode,
+  container: TabContainer = 'default'
+): string {
   if (mode === 'private') return `private-${id}`;
   if (mode === 'agent') return `agent-${id}`;
+  if (container !== 'default') return `persist:container-${container}`;
   return 'persist:main';
 }
 
@@ -79,6 +87,9 @@ export class TabManager {
   private counter = 0;
   private dlCounter = 0;
 
+  private fingerprintShield: boolean;
+  private proxyRule: string;
+
   private getResourcesSummary: () => ResourceSummary = () => ({
     totalRamMb: 0,
     savedRamMb: 0,
@@ -89,6 +100,8 @@ export class TabManager {
     hasApiKey: boolean;
     localAiModel: string | null;
     aiProvider: AiProviderMode;
+    fingerprintShield: boolean;
+    proxyRule: string;
     agents: { runs: AgentRunState[]; selectedRunId: string | null };
     bookmarks: BookmarkEntry[];
     history: HistoryEntry[];
@@ -99,6 +112,8 @@ export class TabManager {
     hasApiKey: false,
     localAiModel: null,
     aiProvider: 'local',
+    fingerprintShield: true,
+    proxyRule: 'direct',
     agents: { runs: [], selectedRunId: null },
     bookmarks: [],
     history: [],
@@ -117,10 +132,15 @@ export class TabManager {
     private readonly onChanged: () => void,
     private readonly onTabClosed: (id: string) => void,
     private readonly onVisit?: (url: string, title: string) => void,
-    private readonly onFocusOmnibar?: () => void
+    private readonly onFocusOmnibar?: () => void,
+    private readonly fpPreloadPath?: string,
+    initialFingerprintShield = true,
+    initialProxyRule = 'direct'
   ) {
     this.homeFileUrl = pathToFileURL(homeHtmlPath).href;
     this.searchEngine = initialEngine;
+    this.fingerprintShield = initialFingerprintShield;
+    this.proxyRule = initialProxyRule;
   }
 
   setResourceSummaryProvider(fn: () => ResourceSummary): void {
@@ -132,6 +152,8 @@ export class TabManager {
       hasApiKey: boolean;
       localAiModel: string | null;
       aiProvider: AiProviderMode;
+      fingerprintShield: boolean;
+      proxyRule: string;
       agents: { runs: AgentRunState[]; selectedRunId: string | null };
       bookmarks: BookmarkEntry[];
       history: HistoryEntry[];
@@ -143,13 +165,15 @@ export class TabManager {
     this.getExtraState = fn;
   }
 
-  create(rawUrl?: string, mode: TabMode = 'normal'): string {
+  create(rawUrl?: string, mode: TabMode = 'normal', container: TabContainer = 'default'): string {
     const id = `tab-${++this.counter}`;
-    const partition = partitionForTab(id, mode);
+    const safeContainer: TabContainer = mode === 'normal' ? container : 'default';
+    const partition = partitionForTab(id, mode, safeContainer);
 
     const tab: ManagedTab = {
       id,
       mode,
+      container: safeContainer,
       partition,
       view: null,
       savedUrl: rawUrl && rawUrl.trim().length > 0 ? toUrl(rawUrl, this.searchEngine) : '',
@@ -403,13 +427,30 @@ export class TabManager {
     return undefined;
   }
 
-  findTabByWebContentsId(webContentsId: number): { mode: TabMode; partition: string } {
+  setFingerprintShield(enabled: boolean): void {
+    this.fingerprintShield = enabled;
+    this.onChanged();
+  }
+
+  async setProxyRule(rule: string): Promise<string> {
+    const partitions = new Set(['persist:main', ...this.preparedPartitions]);
+    let label = rule;
+    for (const part of partitions) {
+      const cfg = await applyProxyToSession(session.fromPartition(part), rule);
+      label = cfg.label;
+    }
+    this.proxyRule = rule;
+    this.onChanged();
+    return label;
+  }
+
+  findTabByWebContentsId(webContentsId: number): { mode: TabMode; partition: string; container: TabContainer } {
     for (const tab of this.tabs.values()) {
       if (tab.view && tab.view.webContents.id === webContentsId) {
-        return { mode: tab.mode, partition: tab.partition };
+        return { mode: tab.mode, partition: tab.partition, container: tab.container };
       }
     }
-    return { mode: 'normal', partition: 'persist:main' };
+    return { mode: 'normal', partition: 'persist:main', container: 'default' };
   }
 
   getActiveTabId(): string | null {
@@ -499,6 +540,7 @@ export class TabManager {
           url: tab.savedUrl,
           favicon: tab.favicon,
           mode: tab.mode,
+          container: tab.container,
           canGoBack: false,
           canGoForward: false,
           isLoading: false,
@@ -527,6 +569,7 @@ export class TabManager {
         url: isHome ? '' : rawUrl,
         favicon: isHome ? null : tab.favicon,
         mode: tab.mode,
+        container: tab.container,
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
         isLoading: wc.isLoading(),
@@ -548,6 +591,8 @@ export class TabManager {
       searchEngine: this.searchEngine,
       aiProvider: extra.aiProvider,
       shieldEnabled: this.shield.isEnabled(),
+      fingerprintShield: extra.fingerprintShield,
+      proxyRule: extra.proxyRule,
       activeSiteAllowed: this.shield.isSiteAllowed(activeUrl),
       totalBlocked: this.shield.getTotalBlocked(),
       hasApiKey: extra.hasApiKey,
@@ -571,10 +616,16 @@ export class TabManager {
       this.shield.attachToSession(ses, (wcId) => this.getPageUrlByWebContentsId(wcId));
       this.installDownloads(ses);
       this.preconnectSearch(ses);
+      void applyProxyToSession(ses, this.proxyRule).catch(() => {});
       this.preparedPartitions.add(tab.partition);
     }
 
-    const view = new WebContentsView({ webPreferences: webTabPreferences(tab.partition) });
+    const view = new WebContentsView({
+      webPreferences: webTabPreferences(
+        tab.partition,
+        this.fingerprintShield ? this.fpPreloadPath : undefined
+      ),
+    });
     view.setBorderRadius(10);
     const wc = view.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');

@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { nextActiveTabId, partitionForTab } from '../src/main/tabs';
 
-test('partitionForTab isolates private and agent tabs in memory', () => {
+test('partitionForTab isolates private, agent, and named containers', () => {
   assert.equal(partitionForTab('tab-1', 'normal'), 'persist:main');
-  assert.equal(partitionForTab('tab-2', 'private'), 'private-tab-2');
-  assert.equal(partitionForTab('tab-3', 'agent'), 'agent-tab-3');
+  assert.equal(partitionForTab('tab-1', 'normal', 'work'), 'persist:container-work');
+  assert.equal(partitionForTab('tab-1', 'normal', 'shopping'), 'persist:container-shopping');
+  assert.equal(partitionForTab('tab-2', 'private', 'work'), 'private-tab-2');
+  assert.equal(partitionForTab('tab-3', 'agent', 'work'), 'agent-tab-3');
 });
 
 test('nextActiveTabId picks adjacent tab when closing active tab', () => {

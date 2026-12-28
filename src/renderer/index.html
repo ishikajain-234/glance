@@ -25,6 +25,12 @@
                 <path d="M7 11.2h2" />
               </svg>
             </button>
+            <select id="new-container-select" class="container-select" title="Open isolated Cookie Container tab">
+              <option value="">+ Container</option>
+              <option value="work">Work</option>
+              <option value="shopping">Shopping</option>
+              <option value="research">Research</option>
+            </select>
           </div>
         </div>
 
@@ -307,14 +313,32 @@
             </div>
 
             <div class="setting-group">
-              <label class="setting-label">Site Security &amp; Privacy Controls</label>
+              <label class="setting-label">Site Security, Fingerprinting &amp; Privacy</label>
               <div class="row-actions">
                 <button id="global-shield-btn" type="button">Global Shield: On</button>
+                <button id="fp-shield-btn" type="button">Fingerprint Shield: On</button>
+              </div>
+              <div class="row-actions">
                 <button id="site-shield-btn" type="button">This site: Protected</button>
                 <button id="clear-site-btn" type="button">Clear Site Data</button>
               </div>
               <div id="privacy-stats" class="muted">Trackers blocked this session: 0</div>
               <div id="site-security-info" class="muted">Connection: —</div>
+            </div>
+
+            <div class="setting-group">
+              <label class="setting-label">Network Proxy / Tor Routing</label>
+              <form id="proxy-form" class="stack">
+                <div class="row-actions">
+                  <button id="proxy-direct-btn" type="button">Direct</button>
+                  <button id="proxy-tor-btn" type="button">Tor SOCKS5</button>
+                </div>
+                <div class="row-actions">
+                  <input id="proxy-input" type="text" placeholder="socks5://127.0.0.1:9050 or http://host:port" />
+                  <button type="submit" class="sm">Apply</button>
+                </div>
+              </form>
+              <div id="proxy-status" class="muted">Active route: Direct (No proxy)</div>
             </div>
 
             <div class="setting-group">

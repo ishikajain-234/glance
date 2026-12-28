@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inspectUrlSecurity, isRiskyDownloadFilename, isSafeWebUrl, searchOrigin, toUrl } from '../src/shared/url';
+import { buildFingerprintDefenseScript } from '../src/main/fingerprint';
+import { parseProxyConfig } from '../src/main/proxy';
 import { cleanUserAgent, isTrustedShellSender } from '../src/main/security';
 
 test('isSafeWebUrl allows only http and https', () => {
@@ -61,4 +63,19 @@ test('inspectUrlSecurity and risky download filename checks catch insecure state
   assert.equal(isRiskyDownloadFilename('installer.dmg'), true);
   assert.equal(isRiskyDownloadFilename('script.sh'), true);
   assert.equal(isRiskyDownloadFilename('notes.pdf'), false);
+});
+
+test('parseProxyConfig validates direct, tor, and proxy URLs safely', () => {
+  assert.equal(parseProxyConfig('direct').mode, 'direct');
+  assert.equal(parseProxyConfig('tor').proxyRules, 'socks5://127.0.0.1:9050');
+  assert.equal(parseProxyConfig('http://127.0.0.1:8080').proxyRules, 'http://127.0.0.1:8080');
+  assert.throws(() => parseProxyConfig('javascript:alert(1)'));
+  assert.throws(() => parseProxyConfig('not a valid proxy'));
+});
+
+test('buildFingerprintDefenseScript emits deterministic canvas, WebGL, and CPU/RAM normalization', () => {
+  const script = buildFingerprintDefenseScript(2);
+  assert.equal(script.includes('hardwareConcurrency'), true);
+  assert.equal(script.includes('0x9245'), true);
+  assert.equal(script.includes('toDataURL'), true);
 });

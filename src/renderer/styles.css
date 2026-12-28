@@ -1015,3 +1015,33 @@ body {
   background: var(--green);
   transition: width 0.08s;
 }
+
+.container-select {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.container-badge {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.container-work {
+  background: #4c82f7;
+}
+
+.container-shopping {
+  background: #f5b942;
+}
+
+.container-research {
+  background: #3ecf8e;
+}

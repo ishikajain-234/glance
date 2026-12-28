@@ -1,13 +1,14 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
-import { AiProviderMode, SeoReport, TabMode } from '../shared/types';
+import { AiProviderMode, SeoReport, TabContainer, TabMode } from '../shared/types';
 import { SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
 import { detectOllamaModel, runGeminiTurn, verifyApiKey } from './ai';
 import { LibraryStore } from './library';
 import { McpBridgeServer } from './mcp-bridge';
 import { PrivacyShield } from './privacy';
+import { parseProxyConfig } from './proxy';
 import { askOrSummarizePage, buildConsentPreview, type ChatTurn, researchAcrossTabs } from './research';
 import { ResourceMonitor } from './resources';
 import {
@@ -41,6 +42,7 @@ const shellUrl = pathToFileURL(shellHtmlPath).href;
 const suggestUrl = pathToFileURL(suggestHtmlPath).href;
 const trustedShellUrls = [shellUrl, suggestUrl];
 const preloadPath = path.resolve(__dirname, '../preload/preload.js');
+const fpPreloadPath = path.resolve(__dirname, '../preload/fingerprint-preload.js');
 
 let mainWindow: BaseWindow | null = null;
 let shellView: WebContentsView | null = null;
@@ -146,13 +148,18 @@ function isSearchEngine(val: unknown): val is SearchEngine {
   return val === 'brave' || val === 'duckduckgo' || val === 'google';
 }
 
+function isTabContainer(val: unknown): val is TabContainer {
+  return val === 'default' || val === 'work' || val === 'shopping' || val === 'research';
+}
+
 function registerIpc(): void {
   ipcMain.handle('tabs:create', (event, payload: unknown) => {
     assertTrustedIpc(event, shellUrl);
     const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
     const mode: TabMode = isTabMode(obj.mode) ? obj.mode : 'normal';
+    const container: TabContainer = isTabContainer(obj.container) ? obj.container : 'default';
     const url = typeof obj.url === 'string' ? obj.url : undefined;
-    const id = tabManager?.create(url, mode) ?? '';
+    const id = tabManager?.create(url, mode, container) ?? '';
     if (!url || !url.trim()) focusOmnibar();
     return id;
   });
@@ -244,6 +251,23 @@ function registerIpc(): void {
   ipcMain.handle('privacy:clear-site-data', async (event) => {
     assertTrustedIpc(event, shellUrl);
     return (await tabManager?.clearActiveSiteData()) ?? '';
+  });
+
+  ipcMain.handle('privacy:toggle-fingerprint', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const next = !(settings?.getAll().fingerprintShield ?? true);
+    settings?.update({ fingerprintShield: next });
+    tabManager?.setFingerprintShield(next);
+  });
+
+  ipcMain.handle('privacy:set-proxy', async (event, rawRule: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const rule = typeof rawRule === 'string' ? rawRule.trim() : 'direct';
+    const cfg = parseProxyConfig(rule);
+    const stored = cfg.mode === 'direct' ? 'direct' : cfg.proxyRules;
+    settings?.update({ proxyRule: stored });
+    const label = (await tabManager?.setProxyRule(stored)) ?? cfg.label;
+    return { rule: stored, label };
   });
 
   ipcMain.handle('library:toggle-bookmark', (event) => {
@@ -693,6 +717,27 @@ function installMenu(): void {
             focusOmnibar();
           },
         },
+        {
+          label: 'New Work Container Tab',
+          click: () => {
+            tabManager?.create(undefined, 'normal', 'work');
+            focusOmnibar();
+          },
+        },
+        {
+          label: 'New Shopping Container Tab',
+          click: () => {
+            tabManager?.create(undefined, 'normal', 'shopping');
+            focusOmnibar();
+          },
+        },
+        {
+          label: 'New Research Container Tab',
+          click: () => {
+            tabManager?.create(undefined, 'normal', 'research');
+            focusOmnibar();
+          },
+        },
         { label: 'Reopen Closed Tab', accelerator: 'CmdOrCtrl+Shift+T', click: () => tabManager?.reopenClosedTab() },
         {
           label: 'Close Tab',
@@ -774,12 +819,16 @@ async function createBrowserWindow(): Promise<void> {
     trustedShellUrls,
     (wcId) => tabManager?.findTabByWebContentsId(wcId).partition ?? 'persist:main',
     (popupUrl, sourceWcId) => {
-      const { mode } = tabManager?.findTabByWebContentsId(sourceWcId) ?? { mode: 'normal' as TabMode };
-      tabManager?.create(popupUrl, mode);
+      const { mode, container } = tabManager?.findTabByWebContentsId(sourceWcId) ?? {
+        mode: 'normal' as TabMode,
+        container: 'default' as TabContainer,
+      };
+      tabManager?.create(popupUrl, mode, container);
     },
     (sourceWcId) => {
       tabManager?.recordPopupBlocked(sourceWcId);
-    }
+    },
+    () => (settings?.getAll().fingerprintShield ? fpPreloadPath : undefined)
   );
 
   mainWindow = new BaseWindow({
@@ -812,7 +861,10 @@ async function createBrowserWindow(): Promise<void> {
     pushState,
     (closedId) => resources?.clearSavedForTab(closedId),
     (url, title) => library?.recordVisit(url, title),
-    focusOmnibar
+    focusOmnibar,
+    fpPreloadPath,
+    saved.fingerprintShield,
+    saved.proxyRule
   );
 
   voice = new VoiceController(pushState);
@@ -869,6 +921,8 @@ async function createBrowserWindow(): Promise<void> {
       hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
       localAiModel: cachedLocalAiModel,
       aiProvider: settings?.getAll().aiProvider ?? 'local',
+      fingerprintShield: settings?.getAll().fingerprintShield ?? true,
+      proxyRule: settings?.getAll().proxyRule ?? 'direct',
       agents: agent!.getDashboardState(),
       bookmarks: lib.bookmarks,
       history: lib.history,

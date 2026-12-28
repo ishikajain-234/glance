@@ -1,10 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AiProviderMode, BrowserState, ConsentPreview, ResearchAnswer, SeoReport, TabMode } from '../shared/types';
+import type { AiProviderMode, BrowserState, ConsentPreview, ResearchAnswer, SeoReport, TabContainer, TabMode } from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
 contextBridge.exposeInMainWorld('glance', {
-  createTab: (mode: TabMode = 'normal', url?: string): Promise<string> =>
-    ipcRenderer.invoke('tabs:create', { mode, url }),
+  createTab: (mode: TabMode = 'normal', url?: string, container: TabContainer = 'default'): Promise<string> =>
+    ipcRenderer.invoke('tabs:create', { mode, url, container }),
   activateTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:activate', id),
   closeTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:close', id),
   reopenTab: (): Promise<void> => ipcRenderer.invoke('tabs:reopen'),
@@ -21,6 +21,9 @@ contextBridge.exposeInMainWorld('glance', {
   toggleShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-shield'),
   toggleSiteShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-site'),
   clearSiteData: (): Promise<string> => ipcRenderer.invoke('privacy:clear-site-data'),
+  toggleFingerprintShield: (): Promise<void> => ipcRenderer.invoke('privacy:toggle-fingerprint'),
+  setProxyRule: (rule: string): Promise<{ rule: string; label: string }> =>
+    ipcRenderer.invoke('privacy:set-proxy', rule),
   analyzeSeo: (): Promise<SeoReport> => ipcRenderer.invoke('seo:analyze'),
   suggestSeo: (report: SeoReport): Promise<{ model: string; text: string }> =>
     ipcRenderer.invoke('seo:suggest', report),

@@ -52,6 +52,7 @@ test('buildLocalSuggestions ranks tabs, bookmarks, and history without duplicate
         url: 'https://github.com',
         favicon: null,
         mode: 'normal',
+        container: 'default',
         canGoBack: false,
         canGoForward: false,
         isLoading: false,

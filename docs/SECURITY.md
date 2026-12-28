@@ -18,6 +18,9 @@
   - Downloads check executable extensions (`.dmg`, `.pkg`, `.app`, `.sh`, `.exe`, `.bat`) cleanly before user opening.
   - Every tab applies `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')`.
   - `PrivacyShield` blocks known third-party trackers at the network layer (`webRequest.onBeforeRequest`) and logs blocked domains per tab, with 1-click **Clear Site Data**.
+  - **Fingerprint Shield** ([fingerprint.ts](file:///Users/ishikajain/Projects/glance/src/main/fingerprint.ts), [fingerprint-preload.ts](file:///Users/ishikajain/Projects/glance/src/preload/fingerprint-preload.ts)): injects zero-privilege `sandbox: true` defense at `document_start` to normalize `hardwareConcurrency`/`deviceMemory`, mask WebGL vendor/renderer strings (`0x9245`/`0x9246`), and add deterministic Canvas 2D readback jitter.
+  - **Named Cookie Containers (`Work`, `Shopping`, `Research`)** isolate cookies and storage across Chromium partitions (`persist:container-*`).
+  - **Proxy / Tor SOCKS5 Switching** ([proxy.ts](file:///Users/ishikajain/Projects/glance/src/main/proxy.ts)): enforces validated proxy rules (`socks5://127.0.0.1:9050`, HTTP/HTTPS) per Chromium session while keeping `localhost`/`127.0.0.1` AI & MCP direct.
   - Private tabs use memory-only partitions (`private-<id>` without `persist:`).
 
 ## 3. Prompt Injection & Runaway AI Agents

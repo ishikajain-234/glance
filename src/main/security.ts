@@ -47,11 +47,12 @@ export function shellPreferences(preloadPath: string): WebPreferences {
 
 /**
  * Hardened `webPreferences` for untrusted remote web pages.
- * Notice: NO preload script and NO Node access; each tab lives in an explicit session partition.
+ * Optionally attaches our zero-privilege fingerprint guard preload (`sandbox: true`, no IPC/Node access).
  */
-export function webTabPreferences(partition: string): WebPreferences {
+export function webTabPreferences(partition: string, fingerprintPreloadPath?: string): WebPreferences {
   return {
     partition,
+    ...(fingerprintPreloadPath ? { preload: fingerprintPreloadPath } : {}),
     sandbox: true,
     contextIsolation: true,
     nodeIntegration: false,
@@ -154,7 +155,8 @@ export function installWebContentsGuards(
   shellUrls: string | string[],
   getPartitionForWebContents: (webContentsId: number) => string,
   onNewTabUrl: (url: string, sourceWebContentsId: number) => void,
-  onPopupBlocked?: (sourceWebContentsId: number, blockedUrl: string) => void
+  onPopupBlocked?: (sourceWebContentsId: number, blockedUrl: string) => void,
+  getFingerprintPreload?: () => string | undefined
 ): void {
   const popupBurst = new Map<number, number[]>();
 
@@ -206,7 +208,7 @@ export function installWebContentsGuards(
             width: 520,
             height: 680,
             autoHideMenuBar: true,
-            webPreferences: webTabPreferences(partition),
+            webPreferences: webTabPreferences(partition, getFingerprintPreload?.()),
           },
         };
       }
