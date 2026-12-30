@@ -1,0 +1,110 @@
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: #0f1218;
+  color: #eceff5;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+body.game-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: flex-start;
+  background: radial-gradient(70% 50% at 50% 0%, rgba(111, 163, 255, 0.1), transparent 70%), #0f1218;
+}
+body.game-page > #game {
+  flex: 1;
+  min-width: 0;
+}
+.off {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 8vh 16px 24px;
+}
+.off-card {
+  background: #1b1f29;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  padding: 28px;
+  max-width: 520px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+}
+.off-icon {
+  font-size: 40px;
+}
+.off-card h1 {
+  margin: 8px 0;
+  font-size: 22px;
+}
+.off-url {
+  color: #6fa3ff;
+  font-size: 13px;
+  word-break: break-all;
+  margin: 0 0 8px;
+}
+.off-desc {
+  color: #8b93a6;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0 0 18px;
+}
+.off-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.off-btn {
+  font: inherit;
+  font-size: 14px;
+  color: #eceff5;
+  background: #232836;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 9px 16px;
+  cursor: pointer;
+}
+.off-btn:hover {
+  border-color: rgba(111, 163, 255, 0.45);
+}
+.off-primary {
+  background: linear-gradient(90deg, #6fa3ff, #4ee3be);
+  color: #0b0e14;
+  font-weight: 600;
+  border: none;
+}
+.off-game {
+  width: 100%;
+}
+.off-game[hidden],
+.off-toast[hidden] {
+  display: none;
+}
+.off.is-playing {
+  padding-top: 16px;
+}
+.off.is-playing .off-card {
+  padding: 14px 20px;
+}
+.off.is-playing .off-icon,
+.off.is-playing .off-desc {
+  display: none;
+}
+.off-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: linear-gradient(90deg, #6fa3ff, #4ee3be);
+  color: #0b0e14;
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: 999px;
+  z-index: 100;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}

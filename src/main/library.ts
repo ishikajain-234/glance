@@ -24,6 +24,53 @@ export interface LibraryData {
 
 const MAX_HISTORY = 200;
 
+export interface TopSiteItem {
+  title: string;
+  host: string;
+  url: string;
+  visitedAt: number;
+}
+
+/**
+ * Pure helper: ranks sites (grouped by host) for the New Tab departures board.
+ * Score = number of distinct pages visited on the host + a recency bonus that decays over ~a week.
+ * Only safe http(s) URLs are returned; the most recent page on each host is used as the link.
+ */
+export function topSites(history: HistoryItem[], n = 6, now = Date.now()): TopSiteItem[] {
+  const byHost = new Map<string, { count: number; latest: HistoryItem }>();
+  for (const item of history) {
+    if (!isSafeWebUrl(item.url)) continue;
+    let host: string;
+    try {
+      host = new URL(item.url).hostname.replace(/^www\./, '');
+    } catch {
+      continue;
+    }
+    if (!host) continue;
+    const entry = byHost.get(host);
+    if (!entry) byHost.set(host, { count: 1, latest: item });
+    else {
+      entry.count += 1;
+      if (item.visitedAt > entry.latest.visitedAt) entry.latest = item;
+    }
+  }
+  const WEEK = 7 * 24 * 60 * 60 * 1000;
+  return [...byHost.entries()]
+    .map(([host, { count, latest }]) => ({
+      host,
+      latest,
+      score: count + 3 * Math.exp(-Math.max(0, now - latest.visitedAt) / WEEK),
+    }))
+    .sort((a, b) => b.score - a.score || b.latest.visitedAt - a.latest.visitedAt)
+    .slice(0, Math.max(0, n))
+    .map(({ host, latest }) => ({
+      title: latest.title || host,
+      host,
+      url: latest.url,
+      visitedAt: latest.visitedAt,
+    }));
+}
+
 /**
  * Pure helper: toggles a URL in the bookmarks list.
  */

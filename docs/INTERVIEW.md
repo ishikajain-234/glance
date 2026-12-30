@@ -1,7 +1,7 @@
 # Glance — Interview Practice Q&A
 
 1. **Why Electron instead of forking Chromium C++ right away?**
-   A Chromium fork is ~35M lines of C++ and takes hours to compile, and keeping up with weekly Chromium security patches as a solo developer is unsustainable. Electron gives us the real Chromium engine so we could validate privacy, resource management, and agent safety fast in ~3,500 lines of strict TypeScript, with a clear path to Chromium Views later.
+   A Chromium fork is ~35M lines of C++ and takes hours to compile, and keeping up with weekly Chromium security patches as a solo developer is unsustainable. Electron gives us the real Chromium engine so we could build and test privacy isolation, resource management, local AI/RAG/agent safety, and unbranded search across ~17,000 lines of strict TypeScript (with 57 automated tests), with a clear path to Chromium Views later.
 2. **How do you stop a malicious webpage from exploiting Electron's Node.js access?**
    Global `app.enableSandbox()`, `sandbox: true`, `nodeIntegration: false`, `contextIsolation: true`, **zero preload** on web tabs, strict CSP (`connect-src 'none'`) on the shell UI, and `assertTrustedIpc` checking `event.senderFrame?.url` on every IPC handler.
 3. **Why `BaseWindow` + `WebContentsView` instead of `<iframe>` or `<webview>`?**
@@ -35,4 +35,10 @@
 17. **What happens if two AI agents run at once?**
     `AgentController` stores independent `InternalRun` states in a `Map`, each bound to its own `tabId` and `agent-<id>` partition, so parallel runs never share cookies, snapshots, or approval gates.
 18. **What are the honest limitations of Glance v1?**
-    Closed Shadow DOM / cross-origin iframes aren't walked by `collectPageInDom`, canvas-heavy apps lack DOM refs, and it has no Chrome extension store or code-signed `.dmg` yet.
+    Closed Shadow DOM / cross-origin iframes aren't walked by `collectPageInDom`, canvas-heavy apps lack DOM refs, Glance Search fetches public upstream endpoints rather than running a proprietary web crawler, and it has no Chrome extension store or code-signed `.dmg` yet.
+19. **How does Glance Search work without giving web tabs IPC access or leaking third-party tracking?**
+    `src/main/search.ts` fetches organic results in the main process (stripping ads and unwrapping redirect trackers like `uddg=` via `linkedom`, with fallback across HTML → Lite → Wikipedia), while `search.html` stays zero-preload with `connect-src 'none'` CSP. Results and streamed local AI overviews are pushed in only when the tab URL matches our exact `searchFileUrl`, and one-shot engine buttons (`Google`, `Brave`, `DDG`) never persist a sticky default.
+20. **How does Smart Question Routing avoid misfiring on normal URLs or keyword searches?**
+    `classifyOmnibarInput` in `src/shared/url.ts` checks explicit `http(s)`, `localhost`, unsafe schemes, and bare domains first so URLs always navigate cleanly. Only natural-language questions (trailing `?` with ≥2 words, question/task lead-ins with ≥3 words, or explicit `@ai`/`/ai`/`?` prefixes) route to the local AI drawer—and every routed bubble includes a 1-click **"Search web instead →"** button.
+21. **Why synthesize Atmosphere sounds and run wallpapers/games locally instead of fetching media?**
+    Zero external network requests keep New Tab (`home.html`), offline (`offline.html`), and game (`game.html`) pages fast, 100% functional offline, and compliant with strict `default-src 'self'` CSP—and animations pause automatically on `visibilitychange` and respect `prefers-reduced-motion`.

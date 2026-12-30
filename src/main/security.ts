@@ -1,3 +1,4 @@
+import { dialog } from 'electron';
 import type { App, IpcMainInvokeEvent, Session, WebPreferences } from 'electron';
 import { isSafeWebUrl } from '../shared/url';
 
@@ -49,7 +50,11 @@ export function shellPreferences(preloadPath: string): WebPreferences {
  * Hardened `webPreferences` for untrusted remote web pages.
  * Optionally attaches our zero-privilege fingerprint guard preload (`sandbox: true`, no IPC/Node access).
  */
-export function webTabPreferences(partition: string, fingerprintPreloadPath?: string): WebPreferences {
+export function webTabPreferences(
+  partition: string,
+  fingerprintPreloadPath?: string,
+  isAgent = false
+): WebPreferences {
   return {
     partition,
     ...(fingerprintPreloadPath ? { preload: fingerprintPreloadPath } : {}),
@@ -58,6 +63,7 @@ export function webTabPreferences(partition: string, fingerprintPreloadPath?: st
     nodeIntegration: false,
     webSecurity: true,
     allowRunningInsecureContent: false,
+    ...(isAgent ? { backgroundThrottling: false } : {}),
   };
 }
 
@@ -95,8 +101,21 @@ export function assertTrustedIpc(
   }
 }
 
+const PROMPTABLE_PERMISSIONS = new Set([
+  'media',
+  'geolocation',
+  'notifications',
+  'clipboard-sanitized-write',
+  'clipboard-read',
+  'midi',
+  'midiSysex',
+  'speaker-selection',
+]);
+
+const sitePermissions = new Map<string, Map<string, boolean>>();
+
 /**
- * Applies deny-by-default permissions to web tabs (only Glance shell receives mic),
+ * Applies permission controls (prompting the user per-origin for camera/mic/location/etc.),
  * clean User-Agent (for logins), and shell CSP.
  */
 export function hardenSession(
@@ -105,15 +124,68 @@ export function hardenSession(
   appName = 'glance',
   onPermissionBlocked?: (webContentsId: number, permission: string) => void
 ): void {
-  ses.setPermissionRequestHandler((wc, permission, callback) => {
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
     if (isShellSession && permission === 'media') {
       callback(true);
       return;
     }
-    if (!isShellSession && wc) {
-      onPermissionBlocked?.(wc.id, permission);
+    if (isShellSession || !wc || wc.isDestroyed()) {
+      callback(false);
+      return;
     }
-    callback(false);
+    if (permission === 'fullscreen') {
+      callback(true);
+      return;
+    }
+
+    let origin = '';
+    try {
+      origin = new URL(details.requestingUrl || wc.getURL()).origin;
+    } catch {
+      origin = '';
+    }
+
+    if (!origin || !origin.startsWith('http') || !PROMPTABLE_PERMISSIONS.has(permission)) {
+      onPermissionBlocked?.(wc.id, permission);
+      callback(false);
+      return;
+    }
+
+    const cached = sitePermissions.get(origin)?.get(permission);
+    if (cached !== undefined) {
+      if (!cached) onPermissionBlocked?.(wc.id, permission);
+      callback(cached);
+      return;
+    }
+
+    void dialog
+      .showMessageBox({
+        type: 'question',
+        buttons: ['Allow', 'Block'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Site Permission Request',
+        message: `${origin} wants to use: ${permission}`,
+        checkboxLabel: 'Remember this decision for this site',
+        checkboxChecked: true,
+      })
+      .then((res) => {
+        const allowed = res.response === 0;
+        if (res.checkboxChecked) {
+          let map = sitePermissions.get(origin);
+          if (!map) {
+            map = new Map();
+            sitePermissions.set(origin, map);
+          }
+          map.set(permission, allowed);
+        }
+        if (!allowed) onPermissionBlocked?.(wc.id, permission);
+        callback(allowed);
+      })
+      .catch(() => {
+        onPermissionBlocked?.(wc.id, permission);
+        callback(false);
+      });
   });
 
   if (isShellSession) {

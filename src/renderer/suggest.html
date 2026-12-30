@@ -7,7 +7,17 @@
     <link rel="stylesheet" href="./suggest.css" />
   </head>
   <body>
-    <div id="list" class="list"></div>
+    <div class="sheet">
+      <div id="list" class="list"></div>
+      <div id="once-bar" class="once-bar hidden">
+        <span class="once-label">This search:</span>
+        <button type="button" class="once-btn glance" data-engine="glance">Glance</button>
+        <button type="button" class="once-btn ai" data-engine="ai">✦ AI</button>
+        <button type="button" class="once-btn" data-engine="google">Google</button>
+        <button type="button" class="once-btn" data-engine="brave">Brave</button>
+        <button type="button" class="once-btn" data-engine="duckduckgo">DDG</button>
+      </div>
+    </div>
     <script type="module" src="../../dist/renderer/suggest.js"></script>
   </body>
 </html>

@@ -6,7 +6,7 @@ import type { SearchEngine } from './url';
 
 export type TabMode = 'normal' | 'private' | 'agent';
 export type TabContainer = 'default' | 'work' | 'shopping' | 'research';
-export type AiProviderMode = 'local' | 'auto' | 'gemini';
+export type AiProviderMode = 'local' | 'ccr' | 'auto' | 'gemini';
 
 export interface TabInfo {
   id: string;
@@ -21,7 +21,9 @@ export interface TabInfo {
   isSleeping: boolean;
   isPinned: boolean;
   isMuted: boolean;
+  isAudible: boolean;
   isSplit: boolean;
+  zoomFactor: number;
   blockedCount: number;
   blockedDomains: string[];
   popupsBlocked: number;
@@ -165,14 +167,34 @@ export interface CliEvent {
   tool: string;
   tabId: string;
   summary: string;
-  status: 'done' | 'error';
+  status: 'done' | 'error' | 'blocked' | 'denied' | 'approved';
+}
+
+export interface CliPendingApproval {
+  id: string;
+  tool: string;
+  tabId: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface CliSecurityPolicyState {
+  allowLocalhost: boolean;
+  allowedDomains: string[];
+  requireApprovalOnRisky: boolean;
+  maxAgentTabs: number;
+  maxCallsPerMinute: number;
 }
 
 export interface CliBridgeStatus {
   port: number | null;
   paused: boolean;
   totalCalls: number;
+  blockedCalls: number;
   activeTabId: string | null;
+  pendingApproval: CliPendingApproval | null;
+  policy: CliSecurityPolicyState;
+  auditLogPath: string;
   recentEvents: CliEvent[];
 }
 
@@ -181,6 +203,7 @@ export interface BrowserState {
   activeTabId: string | null;
   splitTabId: string | null;
   searchEngine: SearchEngine;
+  smartAiSearch: boolean;
   aiProvider: AiProviderMode;
   shieldEnabled: boolean;
   lowDataMode: boolean;

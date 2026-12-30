@@ -2,11 +2,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BaseWindow, ipcMain, Menu, session, shell, WebContentsView } from 'electron';
 import { AiProviderMode, SeoReport, TabContainer, TabMode } from '../shared/types';
-import { SearchEngine } from '../shared/url';
+import { classifyOmnibarInput, externalSearchUrl, isQuestionQuery, SearchEngine } from '../shared/url';
 import { AgentController } from './agent';
 import { detectOllamaModel, runGeminiTurn, verifyApiKey } from './ai';
-import { LibraryStore } from './library';
+import { LibraryStore, topSites } from './library';
 import { McpBridgeServer } from './mcp-bridge';
+import { parseDomainAllowlist } from './cli-security';
 import { PrivacyShield } from './privacy';
 import { parseProxyConfig } from './proxy';
 import { askOrSummarizePage, buildConsentPreview, type ChatTurn, researchAcrossTabs } from './research';
@@ -21,7 +22,12 @@ import {
 } from './security';
 import { analyzePageSeo, suggestSeoImprovements } from './seo';
 import { SettingsStore } from './settings';
-import { buildLocalSuggestions, fetchSearchCompletions, type OmnibarSuggestion } from './suggest';
+import {
+  buildCommandSuggestions,
+  buildLocalSuggestions,
+  fetchSearchCompletions,
+  type OmnibarSuggestion,
+} from './suggest';
 import { TabManager } from './tabs';
 import { parseVoiceCommand, VoiceController } from './voice';
 
@@ -30,6 +36,8 @@ const FIND_BAR_HEIGHT = 40;   // shown only when Cmd+F Find bar is open
 const CAPTION_BAR_HEIGHT = 44; // shown at bottom when Live Captions are active
 const PANEL_WIDTH = 380;      // collapsible right AI drawer
 const FRAME_GAP = 8;          // clean outer inset around rounded web viewport
+
+const IS_HEADLESS = process.argv.includes('--headless') || process.env.GLANCE_HEADLESS === '1';
 
 enableGlobalSecurity(app);
 
@@ -59,6 +67,7 @@ let panelOpen = false;
 let findOpen = false;
 let captionsOpen = false;
 let currentSuggestions: OmnibarSuggestion[] = [];
+let currentSuggestQuery = '';
 let selectedSuggestIndex = -1;
 let suggestSeq = 0;
 let cachedLocalAiModel: string | null = null;
@@ -105,39 +114,150 @@ function layout(): void {
 
 function hideSuggestOverlay(): void {
   currentSuggestions = [];
+  currentSuggestQuery = '';
   selectedSuggestIndex = -1;
   if (mainWindow && suggestView) {
     mainWindow.contentView.removeChildView(suggestView);
   }
 }
 
-function showSuggestOverlay(rect: { x: number; y: number; width: number }): void {
+function showSuggestOverlay(rect: { x: number; y: number; width: number }, queryForOnceBar = ''): void {
   if (!mainWindow || !suggestView) return;
-  if (currentSuggestions.length === 0) {
+  currentSuggestQuery = queryForOnceBar;
+  const showOnce = Boolean(queryForOnceBar);
+  if (currentSuggestions.length === 0 && !showOnce) {
     hideSuggestOverlay();
     return;
   }
-  const height = currentSuggestions.length * 38 + 16;
+  const listHeight = currentSuggestions.length * 38;
+  const onceHeight = showOnce ? (currentSuggestions.length > 0 ? 42 : 38) : 0;
+  const height = listHeight + onceHeight + 16;
   mainWindow.contentView.addChildView(suggestView);
   suggestView.setBounds({
     x: Math.round(rect.x),
     y: Math.round(rect.y),
-    width: Math.max(260, Math.round(rect.width)),
+    width: Math.max(320, Math.round(rect.width)),
     height,
   });
   suggestView.webContents.send('suggest:updated', {
     items: currentSuggestions,
     selectedIndex: selectedSuggestIndex,
+    query: queryForOnceBar,
   });
+}
+
+function askAiFromOmnibar(question: string): void {
+  const q = question.trim();
+  if (!q) return;
+  panelOpen = true;
+  layout();
+  shellView?.webContents.send('ui:ask-question', q);
+}
+
+function executePaletteCommand(cmdId: string): void {
+  const openSidePane = (pane: string) => {
+    panelOpen = true;
+    layout();
+    shellView?.webContents.send('ui:open-pane', pane);
+  };
+  switch (cmdId) {
+    case 'cmd:new':
+      tabManager?.create(undefined, 'normal');
+      focusOmnibar();
+      break;
+    case 'cmd:ask-ai':
+      openSidePane('chat');
+      break;
+    case 'cmd:agent':
+      openSidePane('agent');
+      break;
+    case 'cmd:seo':
+      openSidePane('seo');
+      break;
+    case 'cmd:voice':
+      openSidePane('voice');
+      break;
+    case 'cmd:library':
+      openSidePane('library');
+      break;
+    case 'cmd:settings':
+      openSidePane('settings');
+      break;
+    case 'cmd:reader':
+      void tabManager?.toggleReaderMode();
+      break;
+    case 'cmd:split': {
+      const st = tabManager?.getState();
+      if (st?.splitTabId) tabManager?.setSplitTab(null);
+      else {
+        const other = st?.tabs.find((t) => t.id !== st.activeTabId);
+        if (other) tabManager?.setSplitTab(other.id);
+      }
+      break;
+    }
+    case 'cmd:private':
+      tabManager?.create(undefined, 'private');
+      focusOmnibar();
+      break;
+    case 'cmd:container-work':
+      tabManager?.create(undefined, 'normal', 'work');
+      focusOmnibar();
+      break;
+    case 'cmd:container-shopping':
+      tabManager?.create(undefined, 'normal', 'shopping');
+      focusOmnibar();
+      break;
+    case 'cmd:container-research':
+      tabManager?.create(undefined, 'normal', 'research');
+      focusOmnibar();
+      break;
+    case 'cmd:captions': {
+      const next = !(voice?.getStatus().captionsOn ?? false);
+      captionsOpen = next;
+      voice?.setCaptionsEnabled(captionsOpen, () => tabManager?.getActiveWebContents()?.wc ?? null);
+      layout();
+      break;
+    }
+    case 'cmd:save-offline':
+      void tabManager?.saveActivePageOffline().catch(() => {});
+      break;
+    case 'cmd:game':
+      tabManager?.openGame();
+      break;
+  }
 }
 
 function applySuggestion(item: OmnibarSuggestion): void {
   hideSuggestOverlay();
+  if (item.kind === 'command') {
+    executePaletteCommand(item.value);
+    return;
+  }
   if (item.kind === 'tab' && item.tabId) {
     tabManager?.activate(item.tabId);
     return;
   }
-  tabManager?.navigate(item.value);
+  if (item.kind === 'ai') {
+    askAiFromOmnibar(item.value);
+    return;
+  }
+  if (item.kind === 'engine-once') {
+    const q = item.value.trim();
+    if (!q) return;
+    if (item.engine === 'ai') {
+      askAiFromOmnibar(q);
+    } else if (item.engine === 'google' || item.engine === 'brave' || item.engine === 'duckduckgo') {
+      tabManager?.navigateUrl(externalSearchUrl(q, item.engine));
+    } else {
+      tabManager?.openSearch(q);
+    }
+    return;
+  }
+  if (item.kind === 'search') {
+    tabManager?.openSearch(item.value);
+    return;
+  }
+  tabManager?.navigateUrl(item.value);
 }
 
 function isTabMode(val: unknown): val is TabMode {
@@ -192,6 +312,11 @@ function registerIpc(): void {
     return tabManager?.duplicateTab(id) ?? '';
   });
 
+  ipcMain.handle('tabs:context-menu', (event, id: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof id === 'string') tabManager?.showTabContextMenu(id);
+  });
+
   ipcMain.handle('tabs:split', (event, id: unknown) => {
     assertTrustedIpc(event, shellUrl);
     tabManager?.setSplitTab(typeof id === 'string' && id ? id : null);
@@ -210,7 +335,35 @@ function registerIpc(): void {
   ipcMain.handle('nav:go', (event, rawInput: unknown) => {
     assertTrustedIpc(event, shellUrl);
     if (typeof rawInput !== 'string') throw new Error('Expected string URL or query');
-    tabManager?.navigate(rawInput);
+    const trimmed = rawInput.trim();
+    const agentMatch = trimmed.match(/^(?:@agent|\/agent)\s+(.+)$/i);
+    if (agentMatch) {
+      agent?.start(agentMatch[1].trim());
+      panelOpen = true;
+      layout();
+      shellView?.webContents.send('ui:open-pane', 'agent');
+      return;
+    }
+    const intent = classifyOmnibarInput(trimmed);
+    if (intent.kind === 'url') {
+      tabManager?.navigateUrl(intent.url);
+    } else if (intent.kind === 'question' && (settings?.getAll().smartAiSearch ?? true)) {
+      askAiFromOmnibar(intent.query);
+    } else {
+      tabManager?.openSearch(intent.query);
+    }
+  });
+
+  ipcMain.handle('nav:search-web', (event, rawQuery: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    if (typeof rawQuery !== 'string') throw new Error('Expected string query');
+    tabManager?.openSearch(rawQuery);
+  });
+
+  ipcMain.handle('nav:set-smart-ai', (event, enabled: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    settings?.update({ smartAiSearch: Boolean(enabled) });
+    pushState();
   });
 
   ipcMain.handle('nav:back', (event) => {
@@ -226,6 +379,73 @@ function registerIpc(): void {
   ipcMain.handle('nav:reload', (event) => {
     assertTrustedIpc(event, shellUrl);
     tabManager?.reload();
+  });
+
+  ipcMain.handle('nav:stop', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    tabManager?.stop();
+  });
+
+  ipcMain.handle('nav:zoom-reset', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    tabManager?.zoom(0);
+  });
+
+  ipcMain.handle('page:print', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    tabManager?.printActiveTab();
+  });
+
+  ipcMain.handle('page:reader-mode', async (event) => {
+    assertTrustedIpc(event, shellUrl);
+    return (await tabManager?.toggleReaderMode()) ?? false;
+  });
+
+  ipcMain.handle('site:info-menu', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    tabManager?.showSiteInfoMenu();
+  });
+
+  ipcMain.handle('ui:show-new-tab-menu', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const menu = Menu.buildFromTemplate([
+      { label: 'New Tab', accelerator: 'CmdOrCtrl+T', click: () => executePaletteCommand('cmd:new') },
+      { label: 'New Private Tab', accelerator: 'CmdOrCtrl+Shift+N', click: () => executePaletteCommand('cmd:private') },
+      { type: 'separator' },
+      { label: 'Work Container (Isolated Cookies)', click: () => executePaletteCommand('cmd:container-work') },
+      { label: 'Shopping Container (Isolated Cookies)', click: () => executePaletteCommand('cmd:container-shopping') },
+      { label: 'Research Container (Isolated Cookies)', click: () => executePaletteCommand('cmd:container-research') },
+    ]);
+    menu.popup();
+  });
+
+  ipcMain.handle('ui:show-tools-menu', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    const st = tabManager?.getState();
+    const menu = Menu.buildFromTemplate([
+      { label: 'Command Palette…', accelerator: 'CmdOrCtrl+K', click: () => shellView?.webContents.send('ui:open-palette') },
+      { type: 'separator' },
+      { label: 'Reader Mode', accelerator: 'CmdOrCtrl+Shift+R', click: () => executePaletteCommand('cmd:reader') },
+      {
+        label: st?.splitTabId ? 'Exit Split Screen' : 'Split Screen with Next Tab',
+        enabled: Boolean(st && (st.splitTabId || st.tabs.length > 1)),
+        click: () => executePaletteCommand('cmd:split'),
+      },
+      { label: 'Save Page Offline (MHTML)', accelerator: 'CmdOrCtrl+S', click: () => executePaletteCommand('cmd:save-offline') },
+      { type: 'separator' },
+      {
+        label: 'Live Video Captions',
+        type: 'checkbox',
+        checked: Boolean(voice?.getStatus().captionsOn),
+        click: () => executePaletteCommand('cmd:captions'),
+      },
+      { label: 'Voice Agent', click: () => executePaletteCommand('cmd:voice') },
+      { label: 'On-Page SEO Audit', click: () => executePaletteCommand('cmd:seo') },
+      { type: 'separator' },
+      { label: 'Play Glance Dash', accelerator: 'CmdOrCtrl+Shift+G', click: () => executePaletteCommand('cmd:game') },
+      { label: 'Settings & Privacy', click: () => executePaletteCommand('cmd:settings') },
+    ]);
+    menu.popup();
   });
 
   ipcMain.handle('nav:set-engine', (event, engine: unknown) => {
@@ -379,19 +599,19 @@ function registerIpc(): void {
     const clean = obj.apiKey.trim();
     const persist = obj.persist !== false;
     if (!clean) {
-      settings?.setApiKey('', persist);
+      await settings?.setApiKey('', persist);
       pushState();
       return { ok: true, model: null };
     }
     const model = await verifyApiKey(clean);
-    settings?.setApiKey(clean, persist);
+    await settings?.setApiKey(clean, persist);
     pushState();
     return { ok: true, model };
   });
 
   ipcMain.handle('settings:set-ai-provider', (event, mode: unknown) => {
     assertTrustedIpc(event, shellUrl);
-    if (mode !== 'local' && mode !== 'auto' && mode !== 'gemini') {
+    if (mode !== 'local' && mode !== 'ccr' && mode !== 'auto' && mode !== 'gemini') {
       throw new Error('Expected valid aiProvider mode');
     }
     settings?.update({ aiProvider: mode });
@@ -433,6 +653,7 @@ function registerIpc(): void {
       }
     }
 
+    if (!cachedLocalAiModel) void refreshLocalAiModel();
     return askOrSummarizePage({
       wc: active.wc,
       tabId: active.tabId,
@@ -460,42 +681,56 @@ function registerIpc(): void {
       return;
     }
 
+    // Command Palette mode (`⌘K` or typing `> ...`)
+    if (trimmed.startsWith('>')) {
+      currentSuggestions = buildCommandSuggestions(trimmed.slice(1));
+      selectedSuggestIndex = currentSuggestions.length > 0 ? 0 : -1;
+      showSuggestOverlay(rect, '');
+      return;
+    }
+
     const st = tabManager.getState();
     const lib = library.getData();
     const local = buildLocalSuggestions(trimmed, st.tabs, lib.bookmarks, lib.history);
     const activeTab = st.tabs.find((t) => t.id === st.activeTabId);
 
-    const looksLikeUrl = /^https?:\/\//i.test(trimmed) || (!/\s/.test(trimmed) && /\./.test(trimmed));
-    currentSuggestions = local;
+    const looksLikeUrl =
+      /^https?:\/\//i.test(trimmed) ||
+      (!/\s/.test(trimmed) && (/^localhost(:\d+)?(\/.*)?$/i.test(trimmed) || /\./.test(trimmed)));
+    const looksLikeQuestion = !looksLikeUrl && isQuestionQuery(trimmed);
+    const onceQuery = looksLikeUrl ? '' : trimmed;
+
+    const leadItems: OmnibarSuggestion[] = looksLikeQuestion
+      ? [
+          { kind: 'ai', title: trimmed, subtitle: 'Ask Glance AI', value: trimmed },
+          { kind: 'search', title: trimmed, subtitle: 'Glance Search', value: trimmed },
+        ]
+      : [];
+
+    currentSuggestions = [...leadItems, ...local].slice(0, 7);
     selectedSuggestIndex = -1;
-    if (local.length > 0) showSuggestOverlay(rect);
+    if (currentSuggestions.length > 0 || onceQuery) showSuggestOverlay(rect, onceQuery);
 
     // Privacy: in Private tabs, do NOT leak keystrokes to remote autocomplete APIs
-    if (activeTab?.mode === 'private') return;
+    if (activeTab?.mode === 'private' || looksLikeUrl) return;
 
-    const remoteQueries = await fetchSearchCompletions(trimmed, st.searchEngine);
+    const remoteQueries = await fetchSearchCompletions(trimmed);
     if (seq !== suggestSeq) return; // Stale keystroke
 
-    const engineLabel =
-      st.searchEngine === 'google'
-        ? 'Google'
-        : st.searchEngine === 'duckduckgo'
-          ? 'DuckDuckGo'
-          : 'Brave Search';
+    const seenQueries = new Set(leadItems.map((i) => i.value.toLowerCase()));
+    const searchItems: OmnibarSuggestion[] = remoteQueries
+      .filter((qText) => !seenQueries.has(qText.toLowerCase()))
+      .map((qText) => ({
+        kind: 'search',
+        title: qText,
+        subtitle: 'Glance',
+        value: qText,
+      }));
 
-    const searchItems: OmnibarSuggestion[] = remoteQueries.map((qText) => ({
-      kind: 'search',
-      title: qText,
-      subtitle: `Search ${engineLabel}`,
-      value: qText,
-    }));
-
-    const combined: OmnibarSuggestion[] = looksLikeUrl
-      ? [...local, ...searchItems]
-      : [...searchItems, ...local];
+    const combined: OmnibarSuggestion[] = [...leadItems, ...searchItems, ...local];
 
     currentSuggestions = combined.slice(0, 7);
-    showSuggestOverlay(rect);
+    showSuggestOverlay(rect, onceQuery);
   });
 
   ipcMain.handle('suggest:move', (event, delta: unknown) => {
@@ -511,6 +746,7 @@ function registerIpc(): void {
     suggestView?.webContents.send('suggest:updated', {
       items: currentSuggestions,
       selectedIndex: selectedSuggestIndex,
+      query: currentSuggestQuery,
     });
   });
 
@@ -600,6 +836,45 @@ function registerIpc(): void {
   ipcMain.handle('cli:set-paused', (event, paused: unknown) => {
     assertTrustedIpc(event, shellUrl);
     mcpBridge?.setPaused(Boolean(paused));
+  });
+
+  ipcMain.handle('cli:approve', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    return mcpBridge?.resolveApproval(Boolean(obj.allowed), typeof obj.id === 'string' ? obj.id : undefined) ?? false;
+  });
+
+  ipcMain.handle('cli:rotate-token', (event) => {
+    assertTrustedIpc(event, shellUrl);
+    mcpBridge?.rotateToken();
+  });
+
+  ipcMain.handle('cli:update-policy', (event, payload: unknown) => {
+    assertTrustedIpc(event, shellUrl);
+    const obj = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>;
+    const patch: {
+      allowLocalhost?: boolean;
+      allowedDomains?: string[];
+      requireApprovalOnRisky?: boolean;
+    } = {};
+    if (typeof obj.allowLocalhost === 'boolean') {
+      patch.allowLocalhost = obj.allowLocalhost;
+      settings?.update({ cliAllowLocalhost: obj.allowLocalhost });
+    }
+    if (typeof obj.allowedDomainsText === 'string') {
+      const list = parseDomainAllowlist(obj.allowedDomainsText);
+      patch.allowedDomains = list;
+      settings?.update({ cliAllowedDomains: list });
+    } else if (Array.isArray(obj.allowedDomains)) {
+      const list = parseDomainAllowlist(obj.allowedDomains.map(String).join(','));
+      patch.allowedDomains = list;
+      settings?.update({ cliAllowedDomains: list });
+    }
+    if (typeof obj.requireApprovalOnRisky === 'boolean') {
+      patch.requireApprovalOnRisky = obj.requireApprovalOnRisky;
+      settings?.update({ cliRequireApproval: obj.requireApprovalOnRisky });
+    }
+    mcpBridge?.updatePolicy(patch);
   });
 
   ipcMain.handle('seo:analyze', async (event) => {
@@ -812,6 +1087,11 @@ function installMenu(): void {
           click: () => void tabManager?.saveActivePageOffline().catch(() => {}),
         },
         {
+          label: 'Print…',
+          accelerator: 'CmdOrCtrl+P',
+          click: () => tabManager?.printActiveTab(),
+        },
+        {
           label: 'Close Tab',
           accelerator: 'CmdOrCtrl+W',
           click: () => {
@@ -819,6 +1099,8 @@ function installMenu(): void {
             if (activeId) tabManager?.close(activeId);
           },
         },
+        { type: 'separator' },
+        { label: 'Play Glance Dash', accelerator: 'CmdOrCtrl+Shift+G', click: () => tabManager?.openGame() },
       ],
     },
     { role: 'editMenu' },
@@ -844,6 +1126,11 @@ function installMenu(): void {
           accelerator: 'CmdOrCtrl+Y',
           click: () => shellView?.webContents.send('ui:open-history'),
         },
+        {
+          label: 'Toggle Reader Mode',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => void tabManager?.toggleReaderMode(),
+        },
         { type: 'separator' },
         { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => tabManager?.zoom(0.5) },
         { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => tabManager?.zoom(-0.5) },
@@ -856,9 +1143,18 @@ function installMenu(): void {
       label: 'Navigation',
       submenu: [
         { label: 'Focus Address Bar', accelerator: 'CmdOrCtrl+L', click: () => shellView?.webContents.send('ui:focus-url') },
+        { label: 'Command Palette', accelerator: 'CmdOrCtrl+K', click: () => shellView?.webContents.send('ui:open-palette') },
         { label: 'Reload Tab', accelerator: 'CmdOrCtrl+R', click: () => tabManager?.reload() },
         { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => tabManager?.back() },
         { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => tabManager?.forward() },
+        { type: 'separator' },
+        { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: () => tabManager?.activateRelative(1) },
+        { label: 'Previous Tab', accelerator: 'Ctrl+Shift+Tab', click: () => tabManager?.activateRelative(-1) },
+        ...Array.from({ length: 9 }, (_, i) => ({
+          label: i === 8 ? 'Last Tab' : `Tab ${i + 1}`,
+          accelerator: `CmdOrCtrl+${i + 1}`,
+          click: () => tabManager?.activateByIndex(i + 1),
+        })),
       ],
     },
   ];
@@ -868,6 +1164,7 @@ function installMenu(): void {
 async function createBrowserWindow(): Promise<void> {
   const appName = app.getName();
   settings = new SettingsStore();
+  await settings.init();
   library = new LibraryStore();
   const saved = settings.getAll();
 
@@ -905,16 +1202,34 @@ async function createBrowserWindow(): Promise<void> {
     () => (settings?.getAll().fingerprintShield ? fpPreloadPath : undefined)
   );
 
+  const bounds = saved.windowBounds;
+  if (IS_HEADLESS && process.platform === 'darwin') {
+    app.dock?.hide();
+  }
   mainWindow = new BaseWindow({
-    width: 1360,
-    height: 860,
+    x: bounds?.x,
+    y: bounds?.y,
+    width: bounds?.width ?? 1360,
+    height: bounds?.height ?? 860,
     minWidth: 820,
     minHeight: 560,
+    show: !IS_HEADLESS,
     title: 'Glance',
     backgroundColor: '#111318',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 12 },
   });
+
+  let boundsTimer: NodeJS.Timeout | null = null;
+  const saveBounds = () => {
+    if (boundsTimer) clearTimeout(boundsTimer);
+    boundsTimer = setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isFullScreen()) return;
+      settings?.update({ windowBounds: mainWindow.getBounds() });
+    }, 350);
+  };
+  mainWindow.on('resize', saveBounds);
+  mainWindow.on('move', saveBounds);
 
   shellView = new WebContentsView({ webPreferences: shellPreferences(preloadPath) });
   suggestView = new WebContentsView({ webPreferences: shellPreferences(preloadPath) });
@@ -963,37 +1278,65 @@ async function createBrowserWindow(): Promise<void> {
     () => settings?.getAll().searchEngine ?? 'google'
   );
 
-  mcpBridge = new McpBridgeServer({
-    ensureAgentTab: (url) => {
-      const tabId = tabManager!.create(url, 'agent');
-      const wc = tabManager!.getWebContents(tabId)!;
-      return { tabId, wc };
+  mcpBridge = new McpBridgeServer(
+    {
+      ensureAgentTab: (url, profile) => {
+        const tabId = tabManager!.create(url, 'agent', 'default', profile);
+        const wc = tabManager!.getWebContents(tabId)!;
+        return { tabId, wc };
+      },
+      getAgentTab: (tabId) => tabManager?.getAgentTab(tabId) ?? null,
+      closeAgentTab: (tabId) => tabManager?.closeAgentTab(tabId) ?? false,
+      countAgentTabs: () => tabManager?.countAgentTabs() ?? 0,
+      getConsoleLogs: (tabId) => tabManager?.getConsoleLogs(tabId) ?? [],
+      getNetworkLogs: (tabId) => tabManager?.getNetworkLogs(tabId) ?? [],
+      listTabsSummary: () => {
+        const st = tabManager?.getState();
+        return (
+          st?.tabs.map((t) => ({
+            id: t.id,
+            title: t.title,
+            url: t.url,
+            mode: t.mode,
+            active: t.id === st.activeTabId,
+          })) ?? []
+        );
+      },
+      onStateChanged: pushState,
+      onApprovalRequested: () => {
+        panelOpen = true;
+        layout();
+        shellView?.webContents.send('ui:open-pane', 'agent');
+      },
+      onShutdownRequested: () => {
+        mcpBridge?.stop();
+        app.quit();
+      },
     },
-    getAgentTab: (tabId) => tabManager?.getAgentTab(tabId) ?? null,
-    closeAgentTab: (tabId) => tabManager?.closeAgentTab(tabId) ?? false,
-    getConsoleLogs: (tabId) => tabManager?.getConsoleLogs(tabId) ?? [],
-    listTabsSummary: () => {
-      const st = tabManager?.getState();
-      return (
-        st?.tabs.map((t) => ({
-          id: t.id,
-          title: t.title,
-          url: t.url,
-          mode: t.mode,
-          active: t.id === st.activeTabId,
-        })) ?? []
-      );
+    {
+      allowLocalhost: saved.cliAllowLocalhost || process.env.GLANCE_ALLOW_LOCALHOST === '1',
+      allowedDomains: saved.cliAllowedDomains,
+      requireApprovalOnRisky: saved.cliRequireApproval,
     },
-    onStateChanged: pushState,
-  });
+    { headless: IS_HEADLESS }
+  );
   await mcpBridge.start();
+  tabManager.setAgentUrlGuard((url) =>
+    mcpBridge ? mcpBridge.checkNavigationUrl(url) : { allowed: true }
+  );
 
   tabManager.setResourceSummaryProvider(() => resources!.getSummary());
+  tabManager.setTopSitesProvider(() => (library ? topSites(library.getData().history, 6) : []));
+  tabManager.setSearchAiConfigProvider(() => ({
+    apiKey: settings?.getApiKey() ?? '',
+    provider: settings?.getAll().aiProvider ?? 'local',
+  }));
   tabManager.setExtraStateProvider(() => {
     const lib = library?.getData() ?? { bookmarks: [], history: [], notes: [] };
     return {
       hasApiKey: (settings?.getApiKey().length ?? 0) > 0,
       localAiModel: cachedLocalAiModel,
+      smartAiSearch: settings?.getAll().smartAiSearch ?? true,
       aiProvider: settings?.getAll().aiProvider ?? 'local',
       lowDataMode: settings?.getAll().lowDataMode ?? false,
       fingerprintShield: settings?.getAll().fingerprintShield ?? true,
@@ -1007,7 +1350,17 @@ async function createBrowserWindow(): Promise<void> {
         port: null,
         paused: false,
         totalCalls: 0,
+        blockedCalls: 0,
         activeTabId: null,
+        pendingApproval: null,
+        policy: {
+          allowLocalhost: false,
+          allowedDomains: [],
+          requireApprovalOnRisky: true,
+          maxAgentTabs: 5,
+          maxCallsPerMinute: 45,
+        },
+        auditLogPath: '',
         recentEvents: [],
       },
       voice: voice?.getStatus() ?? {
@@ -1021,19 +1374,23 @@ async function createBrowserWindow(): Promise<void> {
   });
 
   layout();
-  await shellView.webContents.loadFile(shellHtmlPath);
-  await suggestView.webContents.loadFile(suggestHtmlPath);
-  if (!tabManager.restoreSession()) {
-    tabManager.create(undefined, 'normal');
-    focusOmnibar();
+  if (!IS_HEADLESS) {
+    await shellView.webContents.loadFile(shellHtmlPath);
+    await suggestView.webContents.loadFile(suggestHtmlPath);
+    if (!tabManager.restoreSession()) {
+      tabManager.create(undefined, 'normal');
+      focusOmnibar();
+    }
+    resources.start();
+    void refreshLocalAiModel();
   }
-  resources.start();
-  void refreshLocalAiModel();
 }
 
 app.whenReady().then(async () => {
-  registerIpc();
-  installMenu();
+  if (!IS_HEADLESS) {
+    registerIpc();
+    installMenu();
+  }
   await createBrowserWindow();
 });
 

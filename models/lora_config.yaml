@@ -1,0 +1,25 @@
+model: mlx-community/Qwen2.5-Coder-3B-Instruct-4bit
+train: true
+fine_tune_type: lora
+data: models/training
+adapter_path: models/adapters/glance-agent-v2
+batch_size: 2
+iters: 220
+val_batches: 16
+learning_rate: 1.5e-4
+steps_per_report: 20
+steps_per_eval: 55
+save_every: 110
+max_seq_length: 640
+num_layers: 8
+grad_checkpoint: false
+mask_prompt: true
+seed: 2026
+lora_parameters:
+  rank: 8
+  dropout: 0.05
+  scale: 20.0
+lr_schedule:
+  name: cosine_decay
+  warmup: 20
+  arguments: [1.5e-4, 220, 1.0e-5]

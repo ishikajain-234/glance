@@ -27,6 +27,7 @@ import {
 import { encodeWav16k } from '../src/renderer/voice-vad';
 import { passesLuhn, redactPii } from '../src/main/redact';
 import { isRiskyAction } from '../src/main/risk';
+import { buildCommandSuggestions } from '../src/main/suggest';
 
 test('redactPii masks emails, phones, and Luhn-valid cards without masking prices', () => {
   assert.equal(passesLuhn('4111111111111111'), true);
@@ -341,4 +342,30 @@ test('isRepeatedActionLoop detects consecutive repeats and oscillation', () => {
   assert.equal(isRepeatedActionLoop([sigClick, sigClick], sigClick), true);
   assert.equal(isRepeatedActionLoop([sigClick, sigScroll, sigClick, sigScroll, sigClick], sigClick), true);
   assert.equal(isRepeatedActionLoop([sigClick, sigScroll], sigClick), false);
+});
+
+test('formatSnapshot renders select options + iframe markers, parseToolCallFromText coerces ref, and Command Palette filters', () => {
+  const snap: PageSnapshot = {
+    url: 'https://shop.example',
+    title: 'Shop',
+    text: 'Choose sort order',
+    elements: [
+      { ref: 5, role: 'combobox', name: 'Sort', value: 'featured', options: ['featured', 'price-asc', 'price-desc'] },
+      { ref: 6, role: 'button', name: 'Pay Now', inFrame: true },
+    ],
+    hiddenTextSamples: [],
+  };
+  const formatted = formatSnapshot(snap, 200, 10);
+  assert.equal(formatted.includes('options: featured, price-asc, price-desc'), true);
+  assert.equal(formatted.includes('[6] button "Pay Now" (iframe)'), true);
+
+  assert.deepEqual(parseToolCallFromText('{"name":"click","arguments":{"ref":"12"}}'), {
+    name: 'click',
+    args: { ref: 12 },
+  });
+
+  const paletteAll = buildCommandSuggestions('');
+  assert.equal(paletteAll.length, 8);
+  const seoHits = buildCommandSuggestions('seo');
+  assert.equal(seoHits.some((s) => s.value === 'cmd:seo'), true);
 });

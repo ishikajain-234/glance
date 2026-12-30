@@ -3,7 +3,7 @@ import { computeAudioRms, encodeWav16k, isSpeechRms } from './voice-vad.js';
 type TabMode = 'normal' | 'private' | 'agent';
 type TabContainer = 'default' | 'work' | 'shopping' | 'research';
 type SearchEngine = 'brave' | 'duckduckgo' | 'google';
-type AiProviderMode = 'local' | 'auto' | 'gemini';
+type AiProviderMode = 'local' | 'ccr' | 'auto' | 'gemini';
 
 interface TabInfo {
   id: string;
@@ -18,7 +18,9 @@ interface TabInfo {
   isSleeping: boolean;
   isPinned: boolean;
   isMuted: boolean;
+  isAudible: boolean;
   isSplit: boolean;
+  zoomFactor: number;
   blockedCount: number;
   blockedDomains: string[];
   popupsBlocked: number;
@@ -138,14 +140,34 @@ interface CliEvent {
   tool: string;
   tabId: string;
   summary: string;
-  status: 'done' | 'error';
+  status: 'done' | 'error' | 'blocked' | 'denied' | 'approved';
+}
+
+interface CliPendingApproval {
+  id: string;
+  tool: string;
+  tabId: string;
+  reason: string;
+  createdAt: number;
+}
+
+interface CliSecurityPolicyState {
+  allowLocalhost: boolean;
+  allowedDomains: string[];
+  requireApprovalOnRisky: boolean;
+  maxAgentTabs: number;
+  maxCallsPerMinute: number;
 }
 
 interface CliBridgeStatus {
   port: number | null;
   paused: boolean;
   totalCalls: number;
+  blockedCalls: number;
   activeTabId: string | null;
+  pendingApproval: CliPendingApproval | null;
+  policy: CliSecurityPolicyState;
+  auditLogPath: string;
   recentEvents: CliEvent[];
 }
 
@@ -154,6 +176,7 @@ interface BrowserState {
   activeTabId: string | null;
   splitTabId: string | null;
   searchEngine: SearchEngine;
+  smartAiSearch: boolean;
   aiProvider: AiProviderMode;
   shieldEnabled: boolean;
   lowDataMode: boolean;
@@ -185,13 +208,23 @@ interface GlanceBridge {
   pinTab(id: string): Promise<void>;
   muteTab(id: string): Promise<void>;
   duplicateTab(id: string): Promise<string>;
+  showTabContextMenu(id: string): Promise<void>;
   setSplitTab(id: string | null): Promise<void>;
   savePageOffline(): Promise<string>;
+  printPage(): Promise<void>;
+  toggleReaderMode(): Promise<boolean>;
+  showSiteInfoMenu(): Promise<void>;
+  showNewTabMenu(): Promise<void>;
+  showToolsMenu(): Promise<void>;
   reopenTab(): Promise<void>;
   navigate(input: string): Promise<void>;
+  searchWeb(query: string): Promise<void>;
+  setSmartAiSearch(enabled: boolean): Promise<void>;
   back(): Promise<void>;
   forward(): Promise<void>;
   reload(): Promise<void>;
+  stop(): Promise<void>;
+  resetZoom(): Promise<void>;
   setSearchEngine(engine: SearchEngine): Promise<void>;
   findInPage(query: string, forward?: boolean, findNext?: boolean): Promise<void>;
   stopFind(): Promise<void>;
@@ -239,12 +272,22 @@ interface GlanceBridge {
   agentStop(runId?: string): Promise<void>;
   agentApprove(allowed: boolean, runId?: string): Promise<void>;
   setCliPaused(paused: boolean): Promise<void>;
+  approveCliAction(allowed: boolean, id?: string): Promise<boolean>;
+  rotateCliToken(): Promise<void>;
+  updateCliPolicy(patch: {
+    allowLocalhost?: boolean;
+    allowedDomainsText?: string;
+    requireApprovalOnRisky?: boolean;
+  }): Promise<void>;
   getState(): Promise<BrowserState>;
   onStateChange(listener: (state: BrowserState) => void): () => void;
   onFocusAddressBar(listener: () => void): () => void;
+  onOpenPalette(listener: () => void): () => void;
   onTogglePanel(listener: () => void): () => void;
   onOpenFind(listener: () => void): () => void;
   onOpenHistory(listener: () => void): () => void;
+  onOpenPane(listener: (pane: string) => void): () => void;
+  onAskQuestion(listener: (question: string) => void): () => void;
   onAiStream(listener: (partialText: string) => void): () => void;
 }
 
@@ -259,26 +302,25 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const tabList = $<HTMLDivElement>('tab-list');
 const newTabBtn = $<HTMLButtonElement>('new-tab-btn');
 const newPrivateBtn = $<HTMLButtonElement>('new-private-btn');
-const newContainerSelect = $<HTMLSelectElement>('new-container-select');
+const newTabMenuBtn = $<HTMLButtonElement>('new-tab-menu-btn');
 const backBtn = $<HTMLButtonElement>('back-btn');
 const fwdBtn = $<HTMLButtonElement>('fwd-btn');
 const reloadBtn = $<HTMLButtonElement>('reload-btn');
 const urlForm = $<HTMLFormElement>('url-form');
 const omnibarModeIcon = $<HTMLSpanElement>('omnibar-mode-icon');
-const enginePill = $<HTMLButtonElement>('engine-pill');
 const urlInput = $<HTMLInputElement>('url-input');
 const shieldBtn = $<HTMLButtonElement>('shield-btn');
+const zoomPill = $<HTMLButtonElement>('zoom-pill');
 const shieldCount = $<HTMLSpanElement>('shield-count');
 const bookmarkBtn = $<HTMLButtonElement>('bookmark-btn');
-const splitBtn = $<HTMLButtonElement>('split-btn');
-const saveOfflineBtn = $<HTMLButtonElement>('save-offline-btn');
-const captionsBtn = $<HTMLButtonElement>('captions-btn');
-const voiceBtn = $<HTMLButtonElement>('voice-btn');
-const historyBtn = $<HTMLButtonElement>('history-btn');
+const paletteBtn = $<HTMLButtonElement>('palette-btn');
 const libraryBtn = $<HTMLButtonElement>('library-btn');
+const toolsMenuBtn = $<HTMLButtonElement>('tools-menu-btn');
 const dlDot = $<HTMLSpanElement>('dl-dot');
 const aiToggleBtn = $<HTMLButtonElement>('ai-toggle-btn');
 const aiBtnLabel = $<HTMLSpanElement>('ai-btn-label');
+const loadingBar = $<HTMLDivElement>('loading-bar');
+const cliSecurityDetails = $<HTMLDetailsElement>('cli-security-details');
 
 const findBar = $<HTMLDivElement>('find-bar');
 const findInput = $<HTMLInputElement>('find-input');
@@ -307,7 +349,16 @@ const chatInput = $<HTMLTextAreaElement>('chat-input');
 const cliBridgeBadge = $<HTMLSpanElement>('cli-bridge-badge');
 const cliCopyMcpBtn = $<HTMLButtonElement>('cli-copy-mcp-btn');
 const cliCopyCliBtn = $<HTMLButtonElement>('cli-copy-cli-btn');
+const cliRotateBtn = $<HTMLButtonElement>('cli-rotate-btn');
 const cliPauseBtn = $<HTMLButtonElement>('cli-pause-btn');
+const cliApprovalCard = $<HTMLDivElement>('cli-approval-card');
+const cliApprovalText = $<HTMLDivElement>('cli-approval-text');
+const cliAllowBtn = $<HTMLButtonElement>('cli-allow-btn');
+const cliDenyBtn = $<HTMLButtonElement>('cli-deny-btn');
+const cliRiskyChk = $<HTMLInputElement>('cli-risky-chk');
+const cliLocalhostChk = $<HTMLInputElement>('cli-localhost-chk');
+const cliDomainsForm = $<HTMLFormElement>('cli-domains-form');
+const cliDomainsInput = $<HTMLInputElement>('cli-domains-input');
 const cliEventsList = $<HTMLDivElement>('cli-events-list');
 
 const agentForm = $<HTMLFormElement>('agent-form');
@@ -341,7 +392,7 @@ const keyInput = $<HTMLInputElement>('key-input');
 const keyPersist = $<HTMLInputElement>('key-persist');
 const clearKeyBtn = $<HTMLButtonElement>('clear-key-btn');
 const keyStatus = $<HTMLDivElement>('key-status');
-const engineSelect = $<HTMLSelectElement>('engine-select');
+const searchModeSelect = $<HTMLSelectElement>('search-mode-select');
 const globalShieldBtn = $<HTMLButtonElement>('global-shield-btn');
 const lowDataBtn = $<HTMLButtonElement>('low-data-btn');
 const fpShieldBtn = $<HTMLButtonElement>('fp-shield-btn');
@@ -462,11 +513,21 @@ function renderMarkdownInto(container: HTMLElement, markdown: string): void {
   }
 }
 
-function addUserBubble(text: string): void {
+function addUserBubble(text: string, searchFallbackQuery?: string): void {
   chatMessages.querySelector('.empty-state')?.remove();
   const b = document.createElement('div');
   b.className = 'chat-bubble user';
-  b.textContent = text;
+  const body = document.createElement('span');
+  body.textContent = text;
+  b.appendChild(body);
+  if (searchFallbackQuery) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chat-web-fallback';
+    btn.textContent = 'Search web instead →';
+    btn.addEventListener('click', () => void window.glance.searchWeb(searchFallbackQuery));
+    b.appendChild(btn);
+  }
   chatMessages.appendChild(b);
   chatMessages.scrollTop = chatMessages.scrollHeight;
 }
@@ -686,6 +747,16 @@ function render(state: BrowserState): void {
     el.title = `${tab.title} (Double-click to ${tab.isPinned ? 'unpin' : 'pin'})`;
     el.addEventListener('click', () => void window.glance.activateTab(tab.id));
     el.addEventListener('dblclick', () => void window.glance.pinTab(tab.id));
+    el.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      void window.glance.showTabContextMenu(tab.id);
+    });
+    el.addEventListener('auxclick', (event) => {
+      if (event.button === 1) {
+        event.preventDefault();
+        void window.glance.closeTab(tab.id);
+      }
+    });
 
     if (tab.favicon && !tab.isSleeping && tab.mode === 'normal') {
       const img = document.createElement('img');
@@ -699,7 +770,7 @@ function render(state: BrowserState): void {
 
     const title = document.createElement('span');
     title.className = 'tab-title';
-    const prefix = `${tab.isPinned ? '📌 ' : ''}${tab.isMuted ? '🔇 ' : ''}`;
+    const prefix = tab.isPinned ? '📌 ' : '';
     title.textContent = prefix + (tab.isLoading ? `Loading…` : tab.title);
     if (tab.mode === 'normal' && tab.container !== 'default') {
       const dot = document.createElement('span');
@@ -708,6 +779,19 @@ function render(state: BrowserState): void {
       el.appendChild(dot);
     }
     el.appendChild(title);
+
+    if (tab.isAudible || tab.isMuted) {
+      const audioBtn = document.createElement('button');
+      audioBtn.type = 'button';
+      audioBtn.className = 'tab-audio';
+      audioBtn.textContent = tab.isMuted ? '🔇' : '🔊';
+      audioBtn.title = tab.isMuted ? 'Unmute tab' : 'Mute tab';
+      audioBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        void window.glance.muteTab(tab.id);
+      });
+      el.appendChild(audioBtn);
+    }
 
     const close = document.createElement('button');
     close.type = 'button';
@@ -725,17 +809,20 @@ function render(state: BrowserState): void {
   const active = state.tabs.find((t) => t.id === state.activeTabId);
   backBtn.disabled = !active?.canGoBack;
   fwdBtn.disabled = !active?.canGoForward;
+  const isLoading = Boolean(active?.isLoading);
+  loadingBar.classList.toggle('active', isLoading);
+  reloadBtn.title = isLoading ? 'Stop loading' : 'Reload (⌘R)';
+  reloadBtn.innerHTML = isLoading
+    ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>'
+    : '<svg id="reload-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.3-3.3M13 2.8v2.5h-2.5" /></svg>';
+
+  const zoomPct = active ? Math.round(active.zoomFactor * 100) : 100;
+  zoomPill.classList.toggle('hidden', zoomPct === 100);
+  zoomPill.textContent = `${zoomPct}%`;
   if (active && document.activeElement !== urlInput) {
     urlInput.value = active.url;
   }
-  const engineName =
-    state.searchEngine === 'google'
-      ? 'Google'
-      : state.searchEngine === 'duckduckgo'
-        ? 'DuckDuckGo'
-        : 'Brave Search';
-  enginePill.textContent = state.searchEngine === 'duckduckgo' ? 'DDG' : engineName.split(' ')[0];
-  urlInput.placeholder = `Search with ${engineName} or enter website…`;
+  urlInput.placeholder = 'Search, ask AI, or enter website… (⌘K for commands)';
 
   const isShieldActive = state.shieldEnabled && !state.activeSiteAllowed;
   shieldBtn.classList.toggle('off', !isShieldActive);
@@ -749,13 +836,11 @@ function render(state: BrowserState): void {
   omnibarModeIcon.classList.toggle('http', sec === 'http');
   omnibarModeIcon.title =
     sec === 'https'
-      ? 'HTTPS encrypted (TLS verified)'
+      ? 'HTTPS encrypted (TLS verified) — click for site info'
       : sec === 'http'
-        ? 'Not secure (unencrypted HTTP)'
+        ? 'Not secure (unencrypted HTTP) — click for site info'
         : 'Internal Glance page';
 
-  splitBtn.classList.toggle('active', Boolean(state.splitTabId));
-  captionsBtn.classList.toggle('active', state.voice.captionsOn);
   captionBar.classList.toggle('hidden', !state.voice.captionsOn);
   if (state.voice.lastCaption) captionText.textContent = state.voice.lastCaption;
   voiceStatusBadge.textContent = state.voice.isSpeaking
@@ -801,21 +886,41 @@ function render(state: BrowserState): void {
 
   // Agent & CLI pane
   const cli = state.cli;
+  const blockedNote = cli.blockedCalls > 0 ? ` · ${cli.blockedCalls} blocked` : '';
   cliBridgeBadge.textContent = cli.paused
     ? 'CLI Bridge: Paused'
     : cli.port
-      ? `CLI Bridge :${cli.port} (${cli.totalCalls} calls)`
+      ? `CLI :${cli.port} · ${cli.totalCalls} calls${blockedNote}`
       : 'CLI Bridge: Starting';
-  cliPauseBtn.textContent = cli.paused ? 'Resume CLI' : 'Pause CLI';
+  cliSecurityDetails.classList.toggle('paused', cli.paused);
+  cliPauseBtn.textContent = cli.paused ? 'Resume' : 'Pause';
+  cliRiskyChk.checked = cli.policy.requireApprovalOnRisky;
+  cliLocalhostChk.checked = cli.policy.allowLocalhost;
+  if (document.activeElement !== cliDomainsInput) {
+    cliDomainsInput.value = cli.policy.allowedDomains.join(', ');
+  }
+  if (cli.pendingApproval) {
+    cliApprovalCard.classList.remove('hidden');
+    cliApprovalText.textContent = `CLI "${cli.pendingApproval.tool}" on ${cli.pendingApproval.tabId}: ${cli.pendingApproval.reason}`;
+  } else {
+    cliApprovalCard.classList.add('hidden');
+  }
+
   cliEventsList.replaceChildren();
   if (cli.recentEvents.length === 0) {
     cliEventsList.textContent = 'Waiting for Claude Code, Gemini CLI, or glance-cli…';
   } else {
-    for (const ev of cli.recentEvents.slice(0, 6)) {
+    for (const ev of cli.recentEvents.slice(0, 8)) {
       const row = document.createElement('div');
-      row.className = ev.status === 'error' ? 'cli-event err' : 'cli-event';
+      row.className =
+        ev.status === 'error' || ev.status === 'blocked' || ev.status === 'denied'
+          ? 'cli-event err'
+          : ev.status === 'approved'
+            ? 'cli-event ok'
+            : 'cli-event';
       const t = new Date(ev.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      row.textContent = `${t} · ${ev.tool} (${ev.tabId}) — ${ev.summary}`;
+      const tag = ev.status === 'blocked' ? '[BLOCKED] ' : ev.status === 'denied' ? '[DENIED] ' : ev.status === 'approved' ? '[APPROVED] ' : '';
+      row.textContent = `${t} · ${tag}${ev.tool} (${ev.tabId}) — ${ev.summary}`;
       cliEventsList.appendChild(row);
     }
   }
@@ -868,7 +973,7 @@ function render(state: BrowserState): void {
 
   // Settings pane
   aiProviderSelect.value = state.aiProvider;
-  engineSelect.value = state.searchEngine;
+  searchModeSelect.value = state.smartAiSearch ? 'smart' : 'search';
   sleepSelect.value = String(state.resources.sleepMinutes);
   globalShieldBtn.textContent = state.shieldEnabled ? 'Global Shield: On' : 'Global Shield: Off';
   lowDataBtn.textContent = state.lowDataMode ? 'Low-Data: On' : 'Low-Data: Off';
@@ -916,47 +1021,31 @@ function render(state: BrowserState): void {
 }
 
 // Navigation & Toolbar events
+function openCommandPalette(): void {
+  urlInput.value = '> ';
+  urlInput.focus();
+  urlInput.setSelectionRange(urlInput.value.length, urlInput.value.length);
+  sendSuggestUpdate('> ');
+}
+
 newTabBtn.addEventListener('click', () => void window.glance.createTab('normal'));
 newPrivateBtn.addEventListener('click', () => void window.glance.createTab('private'));
-newContainerSelect.addEventListener('change', () => {
-  const v = newContainerSelect.value;
-  if (v === 'work' || v === 'shopping' || v === 'research') {
-    void window.glance.createTab('normal', undefined, v);
-  }
-  newContainerSelect.value = '';
-});
+newTabMenuBtn.addEventListener('click', () => void window.glance.showNewTabMenu());
 backBtn.addEventListener('click', () => void window.glance.back());
 fwdBtn.addEventListener('click', () => void window.glance.forward());
-reloadBtn.addEventListener('click', () => void window.glance.reload());
+reloadBtn.addEventListener('click', () => {
+  const active = latestState?.tabs.find((t) => t.id === latestState?.activeTabId);
+  if (active?.isLoading) void window.glance.stop();
+  else void window.glance.reload();
+});
+zoomPill.addEventListener('click', () => void window.glance.resetZoom());
 shieldBtn.addEventListener('click', () => void window.glance.toggleSiteShield());
 bookmarkBtn.addEventListener('click', () => void window.glance.toggleBookmark());
-splitBtn.addEventListener('click', () => {
-  if (!latestState) return;
-  if (latestState.splitTabId) {
-    void window.glance.setSplitTab(null);
-    return;
-  }
-  const other = latestState.tabs.find((t) => t.id !== latestState?.activeTabId);
-  if (other) {
-    void window.glance.setSplitTab(other.id);
-  }
+omnibarModeIcon.addEventListener('click', () => {
+  void window.glance.showSiteInfoMenu();
 });
-saveOfflineBtn.addEventListener('click', async () => {
-  saveOfflineBtn.textContent = 'Saving…';
-  try {
-    await window.glance.savePageOffline();
-    saveOfflineBtn.textContent = 'Saved';
-  } catch {
-    saveOfflineBtn.textContent = 'Failed';
-  }
-  setTimeout(() => {
-    saveOfflineBtn.textContent = 'Save';
-  }, 1500);
-});
-captionsBtn.addEventListener('click', () => {
-  void window.glance.setCaptionsEnabled(!(latestState?.voice.captionsOn ?? false));
-});
-voiceBtn.addEventListener('click', () => openPane('voice'));
+paletteBtn.addEventListener('click', openCommandPalette);
+toolsMenuBtn.addEventListener('click', () => void window.glance.showToolsMenu());
 captionCloseBtn.addEventListener('click', () => void window.glance.setCaptionsEnabled(false));
 captionSummarizeBtn.addEventListener('click', async () => {
   openPane('chat');
@@ -969,26 +1058,21 @@ captionSummarizeBtn.addEventListener('click', async () => {
     b.textContent = err instanceof Error ? err.message : String(err);
   }
 });
-historyBtn.addEventListener('click', () => {
-  if (panelOpen && activePane === 'library') togglePanel();
-  else openPane('library');
-});
 libraryBtn.addEventListener('click', () => {
   if (panelOpen && activePane === 'library') togglePanel();
   else openPane('library');
-});
-enginePill.addEventListener('click', () => {
-  const order: SearchEngine[] = ['google', 'brave', 'duckduckgo'];
-  const cur = latestState?.searchEngine ?? 'google';
-  const next = order[(order.indexOf(cur) + 1) % order.length];
-  void window.glance.setSearchEngine(next);
 });
 aiToggleBtn.addEventListener('click', togglePanel);
 
 urlForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const picked = await window.glance.confirmSuggest();
-  if (!picked) {
+  if (picked) {
+    if (urlInput.value.trim().startsWith('>')) {
+      const active = latestState?.tabs.find((t) => t.id === latestState?.activeTabId);
+      urlInput.value = active?.url ?? '';
+    }
+  } else if (!urlInput.value.trim().startsWith('>')) {
     void window.glance.navigate(urlInput.value);
   }
   urlInput.blur();
@@ -1082,18 +1166,21 @@ previewBtn.addEventListener('click', async () => {
 
 let activeStreamBubble: HTMLDivElement | null = null;
 
-async function runChatQuery(question: string | null): Promise<void> {
+async function runChatQuery(
+  question: string | null,
+  opts?: { fromOmnibar?: boolean }
+): Promise<void> {
   const display = question ?? 'Summarize this page';
-  addUserBubble(display);
+  addUserBubble(display, opts?.fromOmnibar && question ? question : undefined);
   const bubble = addAssistantPlaceholder('Thinking…');
   activeStreamBubble = bubble;
   try {
     let res: ResearchAnswer;
-    if (compareTabsMode && question) {
+    if (compareTabsMode && question && !opts?.fromOmnibar) {
       const ids = Array.from(multiTabPicker.querySelectorAll<HTMLInputElement>('input:checked')).map((i) => i.value);
       res = await window.glance.researchTabs(ids, question);
     } else {
-      res = await window.glance.askPage(question, chatHistory);
+      res = await window.glance.askPage(question, chatHistory, opts?.fromOmnibar ? false : undefined);
     }
     activeStreamBubble = null;
     fillAssistantBubble(bubble, res);
@@ -1121,19 +1208,38 @@ function flashCopied(btn: HTMLButtonElement, label: string, orig: string): void 
 }
 
 cliCopyMcpBtn.addEventListener('click', () => {
-  void navigator.clipboard.writeText(
-    'claude mcp add glance -- node /Users/ishikajain/Projects/glance/dist/src/mcp/server.js'
-  );
+  void navigator.clipboard.writeText('claude mcp add glance -- npx glance-mcp');
   flashCopied(cliCopyMcpBtn, 'Copied!', 'Copy MCP');
 });
 cliCopyCliBtn.addEventListener('click', () => {
-  void navigator.clipboard.writeText(
-    'node /Users/ishikajain/Projects/glance/dist/src/cli/glance-cli.js'
-  );
+  void navigator.clipboard.writeText('npx glance-cli');
   flashCopied(cliCopyCliBtn, 'Copied!', 'Copy CLI');
 });
-cliPauseBtn.addEventListener('click', () => {
+cliPauseBtn.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
   void window.glance.setCliPaused(!latestState?.cli.paused);
+});
+cliRotateBtn.addEventListener('click', () => {
+  void window.glance.rotateCliToken();
+  flashCopied(cliRotateBtn, 'Rotated!', 'Rotate Key');
+});
+cliAllowBtn.addEventListener('click', () => {
+  void window.glance.approveCliAction(true, latestState?.cli.pendingApproval?.id);
+});
+cliDenyBtn.addEventListener('click', () => {
+  void window.glance.approveCliAction(false, latestState?.cli.pendingApproval?.id);
+});
+cliRiskyChk.addEventListener('change', () => {
+  void window.glance.updateCliPolicy({ requireApprovalOnRisky: cliRiskyChk.checked });
+});
+cliLocalhostChk.addEventListener('change', () => {
+  void window.glance.updateCliPolicy({ allowLocalhost: cliLocalhostChk.checked });
+});
+cliDomainsForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void window.glance.updateCliPolicy({ allowedDomainsText: cliDomainsInput.value });
+  cliDomainsInput.blur();
 });
 chatForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1176,7 +1282,7 @@ clearHistoryBtn.addEventListener('click', () => void window.glance.clearHistory(
 
 aiProviderSelect.addEventListener('change', () => {
   const v = aiProviderSelect.value;
-  void window.glance.setAiProvider(v === 'gemini' || v === 'auto' ? v : 'local');
+  void window.glance.setAiProvider(v === 'gemini' || v === 'auto' || v === 'ccr' ? v : 'local');
 });
 
 clearKeyBtn.addEventListener('click', async () => {
@@ -1198,9 +1304,8 @@ keyForm.addEventListener('submit', async (event) => {
   }
 });
 
-engineSelect.addEventListener('change', () => {
-  const v = engineSelect.value;
-  void window.glance.setSearchEngine(v === 'google' || v === 'duckduckgo' ? v : 'brave');
+searchModeSelect.addEventListener('change', () => {
+  void window.glance.setSmartAiSearch(searchModeSelect.value === 'smart');
 });
 globalShieldBtn.addEventListener('click', () => void window.glance.toggleShield());
 lowDataBtn.addEventListener('click', () => void window.glance.toggleLowDataMode());
@@ -1372,8 +1477,11 @@ voiceMicBtn.addEventListener('click', async () => {
       }
     };
 
+    const muteGain = micCtx.createGain();
+    muteGain.gain.value = 0;
     src.connect(micProc);
-    micProc.connect(micCtx.destination);
+    micProc.connect(muteGain);
+    muteGain.connect(micCtx.destination);
     voiceMicBtn.textContent = 'Stop Mic';
     voiceStatusBadge.textContent = 'Listening… speak a command';
   } catch (err) {
@@ -1392,6 +1500,9 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     urlInput.focus();
     urlInput.select();
+  } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    openCommandPalette();
   }
 });
 
@@ -1399,6 +1510,7 @@ window.glance.onFocusAddressBar(() => {
   urlInput.focus();
   urlInput.select();
 });
+window.glance.onOpenPalette(openCommandPalette);
 window.glance.onTogglePanel(togglePanel);
 window.glance.onOpenFind(() => {
   findBar.classList.remove('hidden');
@@ -1406,6 +1518,11 @@ window.glance.onOpenFind(() => {
   findInput.select();
 });
 window.glance.onOpenHistory(() => openPane('library'));
+window.glance.onOpenPane((pane) => openPane(pane));
+window.glance.onAskQuestion((question) => {
+  openPane('chat');
+  void runChatQuery(question, { fromOmnibar: true });
+});
 window.glance.onAiStream((partialText) => {
   if (!activeStreamBubble) return;
   activeStreamBubble.replaceChildren();

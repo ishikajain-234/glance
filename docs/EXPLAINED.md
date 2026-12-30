@@ -147,6 +147,23 @@ This document grows after every milestone so you understand **every file and lin
 - Every CLI call updates `CliBridgeStatus.recentEvents` live in the **Agent** panel, where the user can copy 1-line setup commands (`Copy MCP` / `Copy CLI`) or toggle **Pause CLI** as an instant human kill-switch.
 - `src/mcp/server.ts` (`glance-mcp`) exposes 15 MCP JSON-RPC 2.0 tools over `stdin`/`stdout`, and `src/cli/glance-cli.ts` (`glance-cli`) provides a zero-dependency shell CLI for terminal-first coding agents (`Claude Code`, `Codex`, `Gemini CLI`, shell scripts).
 
+---
+
+## Unbranded Glance Search, Smart AI Routing, Wallpapers & Offline Dash
+
+### 1. Glance Search & Smart Question Routing (`src/main/search.ts`, `src/shared/url.ts`, `src/renderer/search.*`)
+- **Zero sticky engines:** `classifyOmnibarInput` separates URLs, natural-language questions (routed to the local AI drawer with a 1-click **"Search web instead →"** button), and keyword queries (routed to `search.html`).
+- **Per-search one-shot chips:** Both the omnibar dropdown (`suggest.html`) and Glance Search (`search.html`) show one-shot buttons (`Glance`, `✦ AI`, `Google`, `Brave`, `DuckDuckGo`) that act only on the current query and never persist a default.
+- **Zero-preload results delivery:** `runGlanceSearch` fetches organic results in the main process via `linkedom` (HTML → Lite → Wikipedia fallback), stripping ads and `uddg=` redirect trackers. Results and streamed `generateSearchAiAnswer` overviews are injected into `search.html` only when the tab's URL matches `searchFileUrl`, preserving `connect-src 'none'` CSP.
+
+### 2. Brave-Style New Tab Backgrounds (`src/renderer/home.*`, `time-of-day.ts`, `atmosphere.ts`, `flapboard.ts`, `sound.ts`)
+- **Auto · time of day (`time-of-day.ts`):** Pure sky keyframe interpolator smoothly blending across Night → Dawn → Morning → Midday → Golden Hour → Sunset → Dusk every 30s as the default backdrop.
+- **Atmospheres (`atmosphere.ts`, `sound.ts`):** Four 2D canvas scenes (`Ocean`, `Desert`, `Forest`, `Rain`) with 900ms crossfades, ~30fps cap, `visibilitychange` pause, `prefers-reduced-motion` support, and 100% locally synthesized WebAudio ambience (off by default).
+- **Ferry Departures Board (`flapboard.ts`, `flap-logic.ts`):** Opt-in split-flap wallpaper showing live time/date and ranked `topSites` from `library.ts` (never shown in Private tabs).
+
+### 3. Offline Page & Glance Dash (`src/renderer/offline.*`, `runner-engine.ts`, `runner-ui.ts`, `game.*`)
+- Connectivity failures (`-106`, `-105`, `-21`, `-109`) load local `offline.html`, auto-reloading on the `online` event and embedding **Glance Dash** (a pure, seeded endless runner tested in `test/runner-engine.test.ts` and also launchable anytime via `Cmd+Shift+G`).
+
 
 
 

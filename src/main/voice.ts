@@ -282,8 +282,8 @@ export class VoiceController {
       const text = await new Promise<string>((resolve, reject) => {
         execFile(
           this.whisperBin!,
-          ['-m', this.whisperModel!, '--no-timestamps', '-nt', '-f', tmpFile],
-          { timeout: 15000 },
+          ['-m', this.whisperModel!, '-nt', '-np', '-f', tmpFile],
+          { timeout: 20000 },
           (err, stdout) => {
             if (err) reject(err);
             else resolve(stdout.replace(/\[BLANK_AUDIO\]/gi, '').trim());

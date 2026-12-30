@@ -25,12 +25,11 @@
                 <path d="M7 11.2h2" />
               </svg>
             </button>
-            <select id="new-container-select" class="container-select" title="Open isolated Cookie Container tab">
-              <option value="">+ Container</option>
-              <option value="work">Work</option>
-              <option value="shopping">Shopping</option>
-              <option value="research">Research</option>
-            </select>
+            <button id="new-tab-menu-btn" type="button" class="icon-btn subtle" title="Containers &amp; Private tabs">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 6.5L8 10l3.5-3.5" />
+              </svg>
+            </button>
           </div>
         </div>
 
@@ -60,14 +59,14 @@
                 <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
               </svg>
             </span>
-            <button id="engine-pill" type="button" class="engine-pill" title="Click to switch search engine">Google</button>
             <input
               id="url-input"
               type="text"
               autocomplete="off"
               spellcheck="false"
-              placeholder="Search or enter website…"
+              placeholder="Search, ask AI, or enter website… (⌘K for commands)"
             />
+            <button id="zoom-pill" type="button" class="zoom-pill hidden" title="Reset zoom to 100% (⌘0)">100%</button>
             <button id="shield-btn" type="button" class="shield-pill" title="Tracker Shield — click to toggle">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M8 2.2l4.8 1.8v3.7c0 3-2 5.2-4.8 6.1-2.8-.9-4.8-3.1-4.8-6.1V4L8 2.2Z" />
@@ -82,28 +81,25 @@
           </form>
 
           <div class="nav-right">
-            <button id="split-btn" type="button" class="mini-btn" title="Split Screen with next tab">Split</button>
-            <button id="save-offline-btn" type="button" class="mini-btn" title="Save Page Offline MHTML (⌘S)">Save</button>
-            <button id="captions-btn" type="button" class="mini-btn" title="Live Video Captions (Zero API Key)">CC</button>
-            <button id="voice-btn" type="button" class="icon-btn" title="Voice Agent (Offline TTS + Local Commands)">
+            <button id="palette-btn" type="button" class="icon-btn" title="Command Palette (⌘K)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="6" y="2.2" width="4" height="6.8" rx="2" />
-                <path d="M4 7.8a4 4 0 0 0 8 0M8 11.8v2.2M6 14h4" />
+                <path d="M5.5 5.5a1.5 1.5 0 1 1 1.5-1.5v8a1.5 1.5 0 1 1-1.5-1.5h5a1.5 1.5 0 1 1-1.5 1.5V4a1.5 1.5 0 1 1 1.5 1.5h-5Z" />
               </svg>
             </button>
-            <button id="history-btn" type="button" class="icon-btn" title="History (⌘Y)">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="8" cy="8" r="5.5" />
-                <path d="M8 5v3.2l2.2 1.3" />
-              </svg>
-            </button>
-            <button id="library-btn" type="button" class="icon-btn" title="Bookmarks, History & Downloads">
+            <button id="library-btn" type="button" class="icon-btn" title="Library — Bookmarks, History &amp; Downloads (⌘Y)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M3 3.2h4.2a1.8 1.8 0 0 1 1.8 1.8v8.2a1.3 1.3 0 0 0-1.3-1.3H3V3.2Zm10 0H8.8A1.8 1.8 0 0 0 7 5v8.2a1.3 1.3 0 0 1 1.3-1.3H13V3.2Z" />
               </svg>
               <span id="dl-dot" class="dot hidden"></span>
             </button>
-            <button id="ai-toggle-btn" type="button" class="ai-pill" title="Toggle AI Assistant (⌘J)">
+            <button id="tools-menu-btn" type="button" class="icon-btn" title="Page Tools — Reader, Split, Captions, SEO, Game">
+              <svg viewBox="0 0 16 16" fill="currentColor">
+                <circle cx="3.5" cy="8" r="1.2" />
+                <circle cx="8" cy="8" r="1.2" />
+                <circle cx="12.5" cy="8" r="1.2" />
+              </svg>
+            </button>
+            <button id="ai-toggle-btn" type="button" class="ai-pill" title="Toggle Glance AI (⌘J)">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M8 2l1.2 3.6L12.8 7 9.2 8.2 8 11.8 6.8 8.2 3.2 7l3.6-1.4L8 2Z" />
               </svg>
@@ -111,6 +107,7 @@
             </button>
           </div>
         </div>
+        <div id="loading-bar" class="loading-bar" aria-hidden="true"></div>
       </header>
 
       <div id="find-bar" class="find-bar hidden">
@@ -129,8 +126,8 @@
             <div class="segmented">
               <button type="button" class="seg-btn active" data-pane="chat">Chat</button>
               <button type="button" class="seg-btn" data-pane="agent">Agent</button>
-              <button type="button" class="seg-btn" data-pane="seo">SEO</button>
               <button type="button" class="seg-btn" data-pane="voice">Voice</button>
+              <button type="button" class="seg-btn" data-pane="seo">SEO</button>
             </div>
             <button id="settings-nav-btn" type="button" class="icon-btn" title="Settings & Privacy">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -176,23 +173,17 @@
 
           <!-- Controlled AI & CLI Agents -->
           <section id="pane-agent" class="pane hidden">
-            <div class="cli-card">
-              <div class="sub-header">
-                <span id="cli-bridge-badge">CLI Bridge: Ready</span>
-                <div class="row-actions">
-                  <button id="cli-copy-mcp-btn" type="button" class="text-btn">Copy MCP</button>
-                  <button id="cli-copy-cli-btn" type="button" class="text-btn">Copy CLI</button>
-                  <button id="cli-pause-btn" type="button" class="text-btn">Pause CLI</button>
-                </div>
-              </div>
-              <div id="cli-events-list" class="cli-events muted">
-                Waiting for Claude Code, Gemini CLI, or glance-cli…
+            <div id="cli-approval-card" class="notice alert hidden">
+              <div id="cli-approval-text"></div>
+              <div class="row-actions">
+                <button id="cli-allow-btn" type="button" class="primary">Allow Once</button>
+                <button id="cli-deny-btn" type="button" class="danger">Deny</button>
               </div>
             </div>
 
             <form id="agent-form" class="stack">
-              <input id="agent-url-input" type="text" placeholder="Start URL (optional, e.g. books.toscrape.com)" />
-              <textarea id="agent-goal-input" rows="2" placeholder="What should the agent do? (e.g. open gmail)"></textarea>
+              <input id="agent-url-input" type="text" placeholder="Start URL (optional, e.g. github.com)" />
+              <textarea id="agent-goal-input" rows="2" placeholder="Describe a task for the isolated AI agent…"></textarea>
               <div class="row-actions">
                 <button id="agent-start-btn" type="submit" class="primary">Run Agent</button>
                 <button id="agent-pause-btn" type="button" disabled>Pause</button>
@@ -201,7 +192,7 @@
             </form>
 
             <div id="agent-runs-list" class="agent-runs"></div>
-            <div id="agent-meta" class="muted">Runs in an isolated tab with no access to your cookies.</div>
+            <div id="agent-meta" class="muted">Runs in an isolated tab — never sees your personal cookies.</div>
 
             <div id="agent-approval-card" class="notice alert hidden">
               <div id="agent-approval-text"></div>
@@ -218,6 +209,47 @@
 
             <div id="agent-answer" class="chat-bubble assistant hidden"></div>
             <div id="agent-logs" class="step-list"></div>
+
+            <details id="cli-security-details" class="cli-card cli-details">
+              <summary class="cli-summary">
+                <span class="cli-dot" aria-hidden="true"></span>
+                <span id="cli-bridge-badge">CLI Bridge: Ready</span>
+                <button id="cli-pause-btn" type="button" class="text-btn">Pause</button>
+              </summary>
+
+              <div class="cli-body">
+                <div class="row-actions cli-quick-btns">
+                  <button id="cli-copy-mcp-btn" type="button" class="sm">Copy MCP</button>
+                  <button id="cli-copy-cli-btn" type="button" class="sm">Copy CLI</button>
+                  <button id="cli-rotate-btn" type="button" class="sm" title="Invalidate current token and issue a fresh one">Rotate Key</button>
+                </div>
+
+                <div class="cli-policy">
+                  <div class="row-actions">
+                    <label class="checkbox-row">
+                      <input id="cli-risky-chk" type="checkbox" checked />
+                      Gate risky actions
+                    </label>
+                    <label class="checkbox-row">
+                      <input id="cli-localhost-chk" type="checkbox" />
+                      Allow localhost
+                    </label>
+                  </div>
+                  <form id="cli-domains-form" class="cli-domains-row">
+                    <input
+                      id="cli-domains-input"
+                      type="text"
+                      placeholder="Domain allowlist (optional: github.com)"
+                    />
+                    <button type="submit" class="sm">Save</button>
+                  </form>
+                </div>
+
+                <div id="cli-events-list" class="cli-events muted">
+                  Waiting for Claude Code, Gemini CLI, or glance-cli…
+                </div>
+              </div>
+            </details>
           </section>
 
           <!-- On-Page SEO Inspector (Zero API Key) -->
@@ -293,7 +325,8 @@
               <label class="setting-label">AI Provider</label>
               <select id="ai-provider-select">
                 <option value="local">Local Ollama (Zero-Key, Private, Fast)</option>
-                <option value="auto">Auto (Gemini Key, Ollama Fallback)</option>
+                <option value="ccr">CCR Local Router (127.0.0.1:3458)</option>
+                <option value="auto">Auto (Gemini Key, Ollama/CCR Fallback)</option>
                 <option value="gemini">Gemini API Key Only</option>
               </select>
               <form id="key-form" class="stack">
@@ -311,12 +344,12 @@
             </div>
 
             <div class="setting-group">
-              <label class="setting-label">Default Search Engine</label>
-              <select id="engine-select">
-                <option value="google">Google Search (Fast Suggestions)</option>
-                <option value="brave">Brave Search (Private)</option>
-                <option value="duckduckgo">DuckDuckGo (Private)</option>
+              <label class="setting-label">Omnibar Search</label>
+              <select id="search-mode-select">
+                <option value="smart">Glance Search + Smart AI Questions (Default)</option>
+                <option value="search">Glance Search Only (No Auto-AI Routing)</option>
               </select>
+              <div class="muted">No third-party engine sticks — pick Google, Brave, or DDG per search from the bar or results page.</div>
             </div>
 
             <div class="setting-group">

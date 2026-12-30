@@ -11,6 +11,7 @@ import type { AiProviderMode } from '../shared/types';
 export type AiTaskKind = 'ask' | 'summarize' | 'agent' | 'research';
 
 const OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+const CCR_BASE_URL = 'http://127.0.0.1:3458';
 
 export const MODEL_CHAIN_BY_TASK: Record<AiTaskKind, string[]> = {
   ask: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon'],
@@ -205,10 +206,13 @@ export function parseToolCallFromText(
             : null;
       if (!name) continue;
       const rawArgs = parsed.arguments ?? parsed.args;
-      const args =
+      const args: Record<string, unknown> =
         rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
-          ? (rawArgs as Record<string, unknown>)
+          ? { ...(rawArgs as Record<string, unknown>) }
           : {};
+      if (typeof args.ref === 'string' && /^\d+$/.test(args.ref.trim())) {
+        args.ref = Number(args.ref.trim());
+      }
       return { name, args };
     } catch {
       // Try next candidate
@@ -250,7 +254,7 @@ export function parseOllamaChatResponse(data: OllamaChatResponse, model: string)
   };
 }
 
-export async function listOllamaModels(timeoutMs = 700): Promise<string[]> {
+export async function listOllamaModels(timeoutMs = 2500): Promise<string[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -287,6 +291,11 @@ async function callOllamaTurn(params: {
       : [{ role: 'user' as const, content: params.input }];
 
   const shouldStream = Boolean(params.onChunk) && (!params.tools || params.tools.length === 0);
+  // Our MLX LoRA fine-tuned `glance-agent` is trained to emit strict JSON tool objects
+  // directly (not Ollama's generic Qwen `<tools>` template). Using `format: "json"` enforces
+  // 100% valid JSON output without clobbering the fine-tuned system prompt.
+  const isFineTunedJsonAgent =
+    params.model.toLowerCase().startsWith('glance-agent') && Boolean(params.tools?.length);
 
   const body: Record<string, unknown> = {
     model: params.model,
@@ -299,9 +308,10 @@ async function callOllamaTurn(params: {
     options: {
       num_predict: params.maxOutputTokens ?? 900,
     },
+    ...(isFineTunedJsonAgent ? { format: 'json' } : {}),
   };
 
-  if (params.tools && params.tools.length > 0) {
+  if (params.tools && params.tools.length > 0 && !isFineTunedJsonAgent) {
     body.tools = params.tools.map((t) => ({
       type: 'function',
       function: {
@@ -312,11 +322,20 @@ async function callOllamaTurn(params: {
     }));
   }
 
-  const res = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const controller = new AbortController();
+  const timeoutMs = shouldStream ? 90_000 : 60_000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const errJson = (await res.json().catch(() => ({}))) as OllamaChatResponse;
@@ -556,6 +575,92 @@ async function callInteractionsModel(params: {
   return { ok: false, status: res.status, message: json.error?.message || `HTTP ${res.status}` };
 }
 
+async function callCcrTurn(params: {
+  systemInstruction: string;
+  input: string;
+  messages?: ChatMessage[];
+  tools?: ToolDeclaration[];
+  maxOutputTokens?: number;
+}): Promise<AiTurnResult | null> {
+  const historyMessages =
+    params.messages && params.messages.length > 0
+      ? params.messages
+      : [{ role: 'user' as const, content: params.input }];
+
+  const body: Record<string, unknown> = {
+    model: 'default',
+    max_tokens: params.maxOutputTokens ?? 1024,
+    messages: [
+      ...(params.systemInstruction ? [{ role: 'system', content: params.systemInstruction }] : []),
+      ...historyMessages,
+    ],
+  };
+
+  if (params.tools && params.tools.length > 0) {
+    body.tools = params.tools.map((t) => ({
+      type: 'function',
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters ?? { type: 'object', properties: {} },
+      },
+    }));
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${CCR_BASE_URL}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      model?: string;
+      choices?: Array<{
+        message?: {
+          content?: string | null;
+          tool_calls?: Array<{
+            function?: { name?: string; arguments?: string | Record<string, unknown> };
+          }>;
+        };
+      }>;
+      usage?: { total_tokens?: number };
+    };
+    const msg = json.choices?.[0]?.message;
+    const text = (msg?.content ?? '').trim();
+    const firstCall = msg?.tool_calls?.[0]?.function;
+    let toolCall: { name: string; args: Record<string, unknown> } | null = null;
+    if (firstCall?.name) {
+      let args: Record<string, unknown> = {};
+      if (typeof firstCall.arguments === 'string') {
+        try {
+          args = JSON.parse(firstCall.arguments) as Record<string, unknown>;
+        } catch {
+          args = {};
+        }
+      } else if (firstCall.arguments && typeof firstCall.arguments === 'object') {
+        args = firstCall.arguments;
+      }
+      toolCall = { name: firstCall.name, args };
+    } else {
+      toolCall = parseToolCallFromText(text);
+    }
+    return {
+      model: `ccr:${json.model || 'router'}`,
+      text: toolCall ? '' : text,
+      toolCall,
+      tokens: json.usage?.total_tokens ?? 0,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function runGeminiTurn(params: {
   apiKey: string;
   provider?: AiProviderMode;
@@ -569,27 +674,54 @@ export async function runGeminiTurn(params: {
 }): Promise<AiTurnResult> {
   const provider = params.provider ?? 'auto';
   const tryLocal = async (): Promise<AiTurnResult | null> => {
-    const localModel = await detectOllamaModel(params.task);
-    if (!localModel) return null;
-    return callOllamaTurn({
-      model: localModel,
-      systemInstruction: params.systemInstruction,
-      input: params.input,
-      messages: params.messages,
-      tools: params.tools,
-      maxOutputTokens: params.maxOutputTokens,
-      onChunk: params.onChunk,
-    });
+    const installed = await listOllamaModels();
+    const candidates: string[] = [];
+    const remaining = [...installed];
+    while (candidates.length < 3) {
+      const next = pickOllamaModel(remaining, params.task);
+      if (!next) break;
+      candidates.push(next);
+      const idx = remaining.indexOf(next);
+      if (idx !== -1) remaining.splice(idx, 1);
+    }
+    let lastLocalErr: unknown = null;
+    for (const localModel of candidates) {
+      try {
+        return await callOllamaTurn({
+          model: localModel,
+          systemInstruction: params.systemInstruction,
+          input: params.input,
+          messages: params.messages,
+          tools: params.tools,
+          maxOutputTokens: params.maxOutputTokens,
+          onChunk: params.onChunk,
+        });
+      } catch (err) {
+        lastLocalErr = err;
+      }
+    }
+    if (lastLocalErr && candidates.length > 0) {
+      throw lastLocalErr;
+    }
+    return null;
   };
+
+  if (provider === 'ccr') {
+    const ccrRes = await callCcrTurn(params);
+    if (ccrRes) return ccrRes;
+    throw new Error('CCR router at 127.0.0.1:3458 did not respond. Start ccr or switch AI Provider in Settings.');
+  }
 
   if (provider === 'local' || !params.apiKey) {
     const localRes = await tryLocal();
     if (localRes) return localRes;
-    if (provider === 'local' || !params.apiKey) {
-      throw new Error(
-        'Local Ollama is not running and no Gemini API key is active. Start Ollama for free local AI, or switch AI Provider in Settings.'
-      );
+    if (provider === 'auto') {
+      const ccrRes = await callCcrTurn(params);
+      if (ccrRes) return ccrRes;
     }
+    throw new Error(
+      'Local Ollama is not running and no Gemini API key is active. Start Ollama for free local AI, or switch AI Provider in Settings.'
+    );
   }
 
   const chain = getModelChainForTask(params.task);

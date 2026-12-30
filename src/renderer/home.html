@@ -11,6 +11,10 @@
     <link rel="stylesheet" href="./home.css" />
   </head>
   <body>
+    <div id="backdrop" class="backdrop" aria-hidden="true">
+      <canvas id="atmosphere-canvas" class="atmo-canvas"></canvas>
+    </div>
+    <div id="ferry-mount" class="ferry-mount"></div>
     <main class="home">
       <svg class="glance-logo" viewBox="0 0 48 48" aria-hidden="true">
         <defs>
@@ -32,7 +36,7 @@
       <p id="mode-note" class="subtitle">Private by default · Local AI ready</p>
 
       <button id="home-search-trigger" type="button" class="search-trigger">
-        <span id="trigger-label">Search with Google or enter website…</span>
+        <span id="trigger-label">Search, ask AI, or enter website…</span>
         <kbd>⌘L</kbd>
       </button>
 
@@ -44,6 +48,35 @@
         <span><kbd>⌘J</kbd> Ask AI</span>
       </div>
     </main>
+
+    <div class="corner-controls">
+      <div class="atmo-quick-wrap">
+        <button id="atmo-quick" type="button" class="chip hidden" aria-haspopup="menu" aria-expanded="false">
+          Atmosphere: <span id="atmo-quick-label">Ocean</span> ▾
+        </button>
+        <div id="atmo-menu" class="atmo-menu hidden" role="menu"></div>
+      </div>
+      <button id="sound-btn" type="button" class="chip icon" title="Ambient sound">🔇</button>
+      <button id="game-btn" type="button" class="chip icon" title="Play Glance Dash (⌘⇧G)">🎮</button>
+      <button id="customize-btn" type="button" class="chip" aria-controls="customize-panel" aria-expanded="false">
+        ✎ Customize
+      </button>
+    </div>
+
+    <aside id="customize-panel" class="customize-panel" aria-hidden="true" aria-label="Customize New Tab">
+      <header class="panel-head">
+        <h2>Backgrounds</h2>
+        <button id="panel-close" type="button" class="panel-close" aria-label="Close">✕</button>
+      </header>
+      <div id="panel-sections" class="panel-sections"></div>
+      <div class="panel-options">
+        <label class="switch-row">
+          <span>Ambient sound</span>
+          <input id="opt-sound" type="checkbox" />
+        </label>
+      </div>
+    </aside>
+
     <script type="module" src="../../dist/renderer/home.js"></script>
   </body>
 </html>

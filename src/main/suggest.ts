@@ -2,11 +2,56 @@ import type { BookmarkEntry, HistoryEntry, TabInfo } from '../shared/types';
 import type { SearchEngine } from '../shared/url';
 
 export interface OmnibarSuggestion {
-  kind: 'tab' | 'bookmark' | 'history' | 'search';
+  kind: 'tab' | 'bookmark' | 'history' | 'search' | 'ai' | 'engine-once' | 'command';
   title: string;
   subtitle: string;
-  value: string; // URL for tab/bookmark/history, or query string for search
+  value: string; // URL for tab/bookmark/history, query string for search/ai, or command id
   tabId?: string;
+  engine?: 'glance' | 'ai' | SearchEngine;
+}
+
+export interface GlanceCommandItem {
+  id: string;
+  title: string;
+  shortcut: string;
+  keywords: string;
+}
+
+export const GLANCE_COMMANDS: readonly GlanceCommandItem[] = [
+  { id: 'cmd:ask-ai', title: 'Ask Glance AI', shortcut: '⌘J', keywords: 'chat assistant summarize' },
+  { id: 'cmd:agent', title: 'Run AI Agent', shortcut: 'Agent', keywords: 'automate task cli mcp' },
+  { id: 'cmd:reader', title: 'Toggle Reader Mode', shortcut: '⌘⇧R', keywords: 'clean article reading' },
+  { id: 'cmd:split', title: 'Toggle Split Screen', shortcut: 'Split', keywords: 'side by side two tabs' },
+  { id: 'cmd:private', title: 'New Private Tab', shortcut: '⌘⇧N', keywords: 'incognito ram' },
+  { id: 'cmd:container-work', title: 'New Work Container Tab', shortcut: 'Work', keywords: 'isolated cookies container' },
+  { id: 'cmd:container-shopping', title: 'New Shopping Container Tab', shortcut: 'Shop', keywords: 'isolated cookies container' },
+  { id: 'cmd:container-research', title: 'New Research Container Tab', shortcut: 'Research', keywords: 'isolated cookies container' },
+  { id: 'cmd:seo', title: 'Run On-Page SEO Audit', shortcut: 'SEO', keywords: 'meta score headings schema' },
+  { id: 'cmd:voice', title: 'Open Voice Agent', shortcut: 'Voice', keywords: 'mic speak tts dictation' },
+  { id: 'cmd:captions', title: 'Toggle Live Video Captions', shortcut: 'CC', keywords: 'subtitles transcript' },
+  { id: 'cmd:save-offline', title: 'Save Page Offline (MHTML)', shortcut: '⌘S', keywords: 'download archive' },
+  { id: 'cmd:library', title: 'Library — Bookmarks & History', shortcut: '⌘Y', keywords: 'downloads notes' },
+  { id: 'cmd:game', title: 'Play Glance Dash (Offline Game)', shortcut: '⌘⇧G', keywords: 'runner dino play' },
+  { id: 'cmd:settings', title: 'Settings & Privacy', shortcut: 'Prefs', keywords: 'shield tor proxy ollama key' },
+];
+
+/** Pure helper: filters Command Palette actions for `> query` input. */
+export function buildCommandSuggestions(rawAfterCaret: string): OmnibarSuggestion[] {
+  const q = rawAfterCaret.trim().toLowerCase();
+  const hits = q
+    ? GLANCE_COMMANDS.filter(
+        (c) =>
+          c.title.toLowerCase().includes(q) ||
+          c.keywords.includes(q) ||
+          c.shortcut.toLowerCase().includes(q)
+      )
+    : [...GLANCE_COMMANDS];
+  return hits.slice(0, 8).map((c) => ({
+    kind: 'command',
+    title: c.title,
+    subtitle: c.shortcut,
+    value: c.id,
+  }));
 }
 
 export function isSearchResultUrl(rawUrl: string): boolean {
@@ -103,11 +148,11 @@ async function fetchCompletionUrl(url: string, timeoutMs = 900): Promise<string[
 }
 
 /**
- * Fetches lightweight search completions for non-private tabs with fallback when Brave 429-blocks.
+ * Fetches lightweight search completions for non-private tabs (engine-neutral, no sticky default).
  */
 export async function fetchSearchCompletions(
   query: string,
-  engine: SearchEngine
+  _engine?: SearchEngine
 ): Promise<string[]> {
   const q = query.trim();
   if (!q || /^https?:\/\//i.test(q) || (!/\s/.test(q) && /\./.test(q))) {
@@ -115,18 +160,6 @@ export async function fetchSearchCompletions(
   }
 
   const encoded = encodeURIComponent(q);
-  if (engine === 'google') {
-    return fetchCompletionUrl(
-      `https://suggestqueries.google.com/complete/search?client=firefox&q=${encoded}`
-    );
-  }
-  if (engine === 'duckduckgo') {
-    return fetchCompletionUrl(`https://duckduckgo.com/ac/?q=${encoded}&type=list`);
-  }
-
-  // Brave Search's /api/suggest frequently returns HTTP 429 HTML challenges; fall back smoothly.
-  const brave = await fetchCompletionUrl(`https://search.brave.com/api/suggest?q=${encoded}`, 450);
-  if (brave.length > 0) return brave;
   const ddg = await fetchCompletionUrl(`https://duckduckgo.com/ac/?q=${encoded}&type=list`, 700);
   if (ddg.length > 0) return ddg;
   return fetchCompletionUrl(

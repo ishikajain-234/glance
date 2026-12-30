@@ -22,6 +22,79 @@ export function searchOrigin(engine: SearchEngine): string {
 }
 
 /**
+ * Builds a one-shot external search URL for Google, Brave, or DuckDuckGo.
+ * Used only when the user explicitly clicks a per-search button.
+ */
+export function externalSearchUrl(query: string, engine: SearchEngine): string {
+  const trimmed = query.trim();
+  if (!trimmed) return `${SEARCH_ORIGINS[engine]}/`;
+  return `${SEARCH_BASES[engine]}${encodeURIComponent(trimmed)}`;
+}
+
+export type OmnibarIntent =
+  | { kind: 'url'; url: string }
+  | { kind: 'question'; query: string }
+  | { kind: 'search'; query: string };
+
+const QUESTION_LEAD_RE =
+  /^(what|why|how|who|when|where|which|explain|define|compare|difference\s+between|summarize|write|help\s+me|can\s+you|could\s+you|should\s+i|is\s+it|is\s+there|are\s+there|does|do|did|will|would|tell\s+me|give\s+me|list|convert|calculate)\b/i;
+
+/**
+ * Detects whether a plain-text omnibar query looks like a natural-language question
+ * or AI task (routed to local AI) rather than a short keyword search or website URL.
+ */
+export function isQuestionQuery(rawQuery: string): boolean {
+  const q = rawQuery.trim();
+  if (!q) return false;
+  if (/^(?:@ai|\/ai|\?)\s+\S/i.test(q)) return true;
+  const words = q.split(/\s+/).filter(Boolean);
+  if (q.endsWith('?') && words.length >= 2) return true;
+  if (words.length >= 3 && QUESTION_LEAD_RE.test(q)) return true;
+  return false;
+}
+
+/**
+ * Classifies omnibar input into:
+ * - `url`: safe explicit http(s), localhost, or bare domain
+ * - `question`: natural-language question or explicit `@ai`/`/ai`/`?` prompt
+ * - `search`: keyword query for Glance's own results page
+ */
+export function classifyOmnibarInput(rawInput: string): OmnibarIntent {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { kind: 'search', query: '' };
+
+  const explicitAi = trimmed.match(/^(?:@ai|\/ai|\?)\s+(.+)$/i);
+  if (explicitAi) {
+    return { kind: 'question', query: explicitAi[1].trim() };
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    return isSafeWebUrl(trimmed) ? { kind: 'url', url: trimmed } : { kind: 'search', query: trimmed };
+  }
+
+  if (!/\s/.test(trimmed) && /^localhost(:\d+)?(\/.*)?$/i.test(trimmed)) {
+    const candidate = `http://${trimmed}`;
+    if (isSafeWebUrl(candidate)) return { kind: 'url', url: candidate };
+  }
+
+  // Non-http schemes (javascript:, file:, data:) never execute — treat as plain search text.
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return { kind: 'search', query: trimmed };
+  }
+
+  if (!/\s/.test(trimmed) && /^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(trimmed)) {
+    const candidate = `https://${trimmed}`;
+    if (isSafeWebUrl(candidate)) return { kind: 'url', url: candidate };
+  }
+
+  if (isQuestionQuery(trimmed)) {
+    return { kind: 'question', query: trimmed };
+  }
+
+  return { kind: 'search', query: trimmed };
+}
+
+/**
  * Checks whether a URL uses an allowed web protocol (`http:` or `https:`).
  * Blocks dangerous schemes like `javascript:`, `file:`, `data:`, or `vbscript:`.
  */
@@ -41,7 +114,7 @@ export function isSafeWebUrl(rawUrl: string): boolean {
  * - Bare domains like `wikipedia.org` get `https://`.
  * - Everything else becomes a search query on the chosen engine.
  */
-export function toUrl(input: string, engine: SearchEngine = 'brave'): string {
+export function toUrl(input: string, engine: SearchEngine = 'google'): string {
   const searchBase = SEARCH_BASES[engine];
   const trimmed = input.trim();
   if (!trimmed) return `${SEARCH_ORIGINS[engine]}/`;

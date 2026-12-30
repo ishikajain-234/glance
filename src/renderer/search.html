@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none';"
+    />
+    <title>Glance Search</title>
+    <link rel="stylesheet" href="./search.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <button id="home-btn" type="button" class="brand" title="Glance Home">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <defs>
+              <linearGradient id="gs-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#6fa3ff" />
+                <stop offset="100%" stop-color="#4ee3be" />
+              </linearGradient>
+            </defs>
+            <path
+              fill="none"
+              stroke="url(#gs-grad)"
+              stroke-width="3"
+              stroke-linecap="round"
+              d="M7 24c4.8-7.5 10.5-11.2 17-11.2S36.2 16.5 41 24c-4.8 7.5-10.5 11.2-17 11.2S11.8 31.5 7 24Z"
+            />
+            <circle cx="24" cy="24" r="5" fill="url(#gs-grad)" />
+          </svg>
+          <span>Glance</span>
+        </button>
+
+        <form id="search-form" class="search-box">
+          <input
+            id="search-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Search or ask AI…"
+          />
+          <button type="submit" class="search-submit" aria-label="Search">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+              <circle cx="7" cy="7" r="4.6" />
+              <path d="M10.5 10.5L13.8 13.8" />
+            </svg>
+          </button>
+        </form>
+      </div>
+
+      <div class="once-bar">
+        <button id="ai-btn" type="button" class="once-chip ai-chip">✦ AI Answer</button>
+        <span class="once-sep" aria-hidden="true"></span>
+        <span class="once-label">Open once on:</span>
+        <button type="button" class="once-chip" data-ext="google">Google</button>
+        <button type="button" class="once-chip" data-ext="brave">Brave</button>
+        <button type="button" class="once-chip" data-ext="duckduckgo">DuckDuckGo</button>
+        <label class="auto-ai-toggle" title="Automatically generate a local AI overview on search results">
+          <input id="auto-ai-chk" type="checkbox" />
+          <span>Auto AI</span>
+        </label>
+      </div>
+    </header>
+
+    <main class="content">
+      <section id="ai-card" class="ai-card hidden" aria-live="polite">
+        <div class="ai-card-head">
+          <span class="ai-badge">✦ Glance AI</span>
+          <span id="ai-model" class="ai-model"></span>
+          <button id="ai-close" type="button" class="ai-close" title="Hide AI answer">✕</button>
+        </div>
+        <div id="ai-body" class="ai-body"></div>
+      </section>
+
+      <div id="status" class="status"></div>
+      <ol id="results" class="results"></ol>
+    </main>
+
+    <script type="module" src="../../dist/renderer/search.js"></script>
+  </body>
+</html>

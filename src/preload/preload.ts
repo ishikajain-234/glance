@@ -10,13 +10,23 @@ contextBridge.exposeInMainWorld('glance', {
   pinTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:pin', id),
   muteTab: (id: string): Promise<void> => ipcRenderer.invoke('tabs:mute', id),
   duplicateTab: (id: string): Promise<string> => ipcRenderer.invoke('tabs:duplicate', id),
+  showTabContextMenu: (id: string): Promise<void> => ipcRenderer.invoke('tabs:context-menu', id),
   setSplitTab: (id: string | null): Promise<void> => ipcRenderer.invoke('tabs:split', id),
   savePageOffline: (): Promise<string> => ipcRenderer.invoke('page:save-offline'),
+  printPage: (): Promise<void> => ipcRenderer.invoke('page:print'),
+  toggleReaderMode: (): Promise<boolean> => ipcRenderer.invoke('page:reader-mode'),
+  showSiteInfoMenu: (): Promise<void> => ipcRenderer.invoke('site:info-menu'),
+  showNewTabMenu: (): Promise<void> => ipcRenderer.invoke('ui:show-new-tab-menu'),
+  showToolsMenu: (): Promise<void> => ipcRenderer.invoke('ui:show-tools-menu'),
   reopenTab: (): Promise<void> => ipcRenderer.invoke('tabs:reopen'),
   navigate: (input: string): Promise<void> => ipcRenderer.invoke('nav:go', input),
+  searchWeb: (query: string): Promise<void> => ipcRenderer.invoke('nav:search-web', query),
+  setSmartAiSearch: (enabled: boolean): Promise<void> => ipcRenderer.invoke('nav:set-smart-ai', enabled),
   back: (): Promise<void> => ipcRenderer.invoke('nav:back'),
   forward: (): Promise<void> => ipcRenderer.invoke('nav:forward'),
   reload: (): Promise<void> => ipcRenderer.invoke('nav:reload'),
+  stop: (): Promise<void> => ipcRenderer.invoke('nav:stop'),
+  resetZoom: (): Promise<void> => ipcRenderer.invoke('nav:zoom-reset'),
   setSearchEngine: (engine: SearchEngine): Promise<void> =>
     ipcRenderer.invoke('nav:set-engine', engine),
   findInPage: (query: string, forward = true, findNext = false): Promise<void> =>
@@ -86,6 +96,14 @@ contextBridge.exposeInMainWorld('glance', {
     ipcRenderer.invoke('agent:approve', { allowed, runId }),
   setCliPaused: (paused: boolean): Promise<void> =>
     ipcRenderer.invoke('cli:set-paused', paused),
+  approveCliAction: (allowed: boolean, id?: string): Promise<boolean> =>
+    ipcRenderer.invoke('cli:approve', { allowed, id }),
+  rotateCliToken: (): Promise<void> => ipcRenderer.invoke('cli:rotate-token'),
+  updateCliPolicy: (patch: {
+    allowLocalhost?: boolean;
+    allowedDomainsText?: string;
+    requireApprovalOnRisky?: boolean;
+  }): Promise<void> => ipcRenderer.invoke('cli:update-policy', patch),
   getState: (): Promise<BrowserState> => ipcRenderer.invoke('tabs:state'),
   onStateChange: (listener: (state: BrowserState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: BrowserState) => listener(state);
@@ -96,6 +114,11 @@ contextBridge.exposeInMainWorld('glance', {
     const handler = () => listener();
     ipcRenderer.on('ui:focus-url', handler);
     return () => ipcRenderer.removeListener('ui:focus-url', handler);
+  },
+  onOpenPalette: (listener: () => void): (() => void) => {
+    const handler = () => listener();
+    ipcRenderer.on('ui:open-palette', handler);
+    return () => ipcRenderer.removeListener('ui:open-palette', handler);
   },
   onTogglePanel: (listener: () => void): (() => void) => {
     const handler = () => listener();
@@ -111,6 +134,16 @@ contextBridge.exposeInMainWorld('glance', {
     const handler = () => listener();
     ipcRenderer.on('ui:open-history', handler);
     return () => ipcRenderer.removeListener('ui:open-history', handler);
+  },
+  onOpenPane: (listener: (pane: string) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, pane: string) => listener(pane);
+    ipcRenderer.on('ui:open-pane', handler);
+    return () => ipcRenderer.removeListener('ui:open-pane', handler);
+  },
+  onAskQuestion: (listener: (question: string) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, question: string) => listener(question);
+    ipcRenderer.on('ui:ask-question', handler);
+    return () => ipcRenderer.removeListener('ui:ask-question', handler);
   },
   onAiStream: (listener: (partialText: string) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, text: string) => listener(text);

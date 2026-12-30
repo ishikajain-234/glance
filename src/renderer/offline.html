@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;"
+    />
+    <title>Offline — Glance</title>
+    <link rel="stylesheet" href="./offline.css" />
+    <link rel="stylesheet" href="./game.css" />
+  </head>
+  <body>
+    <main class="off">
+      <section class="off-card" id="card">
+        <div class="off-icon" aria-hidden="true">📡</div>
+        <h1 id="title">You're offline</h1>
+        <p class="off-url" id="url"></p>
+        <p class="off-desc" id="desc">Check your Wi-Fi or network cable. Glance will reload this page as soon as you're back online.</p>
+        <div class="off-actions">
+          <button id="retry" class="off-btn off-primary" type="button">Try Again</button>
+          <button id="play" class="off-btn" type="button">👁 Play Glance Dash while you wait</button>
+        </div>
+      </section>
+      <div id="game" class="off-game" hidden></div>
+    </main>
+    <div id="toast" class="off-toast" role="status" hidden>Back online — reloading…</div>
+    <script type="module" src="../../dist/renderer/offline.js"></script>
+  </body>
+</html>

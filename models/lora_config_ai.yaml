@@ -1,0 +1,25 @@
+model: mlx-community/Qwen2.5-Coder-3B-Instruct-4bit
+train: true
+fine_tune_type: lora
+data: models/training_ai
+adapter_path: models/adapters/glance-ai-v2
+batch_size: 2
+iters: 90
+val_batches: 10
+learning_rate: 1.0e-4
+steps_per_report: 15
+steps_per_eval: 45
+save_every: 90
+max_seq_length: 512
+num_layers: 8
+grad_checkpoint: false
+mask_prompt: true
+seed: 2026
+lora_parameters:
+  rank: 8
+  dropout: 0.05
+  scale: 20.0
+lr_schedule:
+  name: cosine_decay
+  warmup: 12
+  arguments: [1.0e-4, 90, 1.0e-5]
